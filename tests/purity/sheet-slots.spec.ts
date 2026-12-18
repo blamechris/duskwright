@@ -253,10 +253,12 @@ test('D-C: the sync override of a page !important beats the base !important', as
             html: getComputedStyle(document.documentElement).backgroundColor,
             body: getComputedStyle(document.body).backgroundColor,
         }));
-        // `body` has no page background, so it shows the base `!important` (modified white).
+        // `body` has no page background, so it shows the base's layered normal `html, body`
+        // background (modified white) — the same colour the base `!important` on `html` would paint.
         // `html` is the page's `#ff0000 !important`, modified by the sync override: a dark red.
         const [r, g, b] = html.match(/\d+/g)!.map(Number);
         expect(html, 'html must not paint the base colour: the sync !important lost to the base').not.toBe(body);
+        expect(html, 'html must not paint the raw page red').not.toBe('rgb(255, 0, 0)');
         expect(r, `html background ${html} should be a themed red`).toBeGreaterThan(g + 20);
         expect(r).toBeGreaterThan(b + 20);
         expect(lightness(html), `html background ${html} should be dark`).toBeLessThan(90);

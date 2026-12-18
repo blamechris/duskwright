@@ -9,7 +9,7 @@ import {throttle} from '../../utils/throttle';
 import {generateUID} from '../../utils/uid';
 import {parsedURLCache} from '../../utils/url';
 import {setDocumentVisibilityListener, documentIsVisible, removeDocumentVisibilityListener} from '../../utils/visibility';
-import {removeNode, iterateShadowHosts, isDOMReady, removeDOMReadyListener, cleanReadyStateCompleteListeners, addDOMReadyListener, setIsDOMReady} from '../utils/dom';
+import {iterateShadowHosts, isDOMReady, removeDOMReadyListener, cleanReadyStateCompleteListeners, addDOMReadyListener, setIsDOMReady} from '../utils/dom';
 import {logInfo, logWarn} from '../utils/log';
 
 import type {AdoptedStyleSheetManager} from './adopted-style-manger';
@@ -867,7 +867,8 @@ export function removeDynamicTheme(): void {
     forEach(styleManagers.keys(), (el) => removeManager(el));
     loadingStyles.clear();
     cleanLoadingLinks();
-    forEach(document.querySelectorAll('.darkreader'), removeNode);
+    // No node of ours carries `.darkreader` any more (ADR 0008), so removing nodes by that class
+    // could only ever remove page-owned ones — e.g. a real Dark Reader install's.
 
     adoptedStyleManagers.forEach((manager) => manager.destroy());
     adoptedStyleManagers.splice(0);
