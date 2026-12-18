@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en" class="wp-dark-mode-active" data-wp-dark-mode-active data-wp-dark-mode-preset="1">
+<head><meta charset="utf-8"><title>WP Dark Mode plugin simulation</title>
+<style>body{background:#fff;color:#111;font:16px system-ui;margin:0;padding:24px}</style></head>
+<body>
+<h1>WP Dark Mode</h1><p>The page owns the class and attribute on &lt;html&gt; and restores them whenever they are removed, as the WP Dark Mode plugin does. Any extension write to those is a purity violation.</p>
+<script>
+(function () {
+  var root = document.documentElement;
+  function restore() {
+    if (!root.classList.contains('wp-dark-mode-active')) root.classList.add('wp-dark-mode-active');
+    if (!root.hasAttribute('data-wp-dark-mode-active')) root.setAttribute('data-wp-dark-mode-active', '');
+  }
+  new MutationObserver(restore).observe(root, {attributes: true, attributeFilter: ['class', 'data-wp-dark-mode-active']});
+})();
+</script>
+</body>
+</html>

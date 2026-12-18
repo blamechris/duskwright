@@ -82,7 +82,10 @@
      "note": "ADR 0004 tier 2. bgcolor/color/fill/stroke/stop-color are presentational attributes with no declaration boundary to anchor, so they take a plain exact-match selector and a separate themeAs/emitAs pair. Nothing else in the corpus carries them, which left every tier-2 path — the value repair, the element-type qualifiers, the themeAs/emitAs split — with no browser coverage at all."},
 
     {"file": "css-variables.html", "epics": ["E2"],
-     "note": "Resolution through custom properties, including a locally overridden scope."}
+     "note": "Resolution through custom properties, including a locally overridden scope."},
+
+    {"file": "wp-dark-mode.html", "cause": 8, "epics": ["E2"],
+     "note": "ADR 0001 item 13. <html> carries data-wp-dark-mode-preset and the plugin's active class/attribute, and a page script restores them if removed. The extension must not write them."}
   ],
   "knownGaps": [
     "Cause 9 (restricted pages: chrome://, the Web Store) cannot be a fixture — the extension is not permitted to run there. It is verified by E7's restricted-page detection test instead, not by this corpus.",
