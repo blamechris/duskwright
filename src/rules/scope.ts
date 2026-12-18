@@ -5,9 +5,31 @@ function stripTrailingSlash(path: string): string {
     return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
 }
 
-function globToRegExp(glob: string): RegExp {
-    const source = glob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
-    return new RegExp(`^${source}$`, 's');
+/** Linear-time glob match: `*` matches any run of characters, everything else is literal. */
+function globMatches(glob: string, text: string): boolean {
+    const parts = glob.split('*');
+    if (parts.length === 1) {
+        return text === glob;
+    }
+    const first = parts[0];
+    const last = parts[parts.length - 1];
+    if (text.length < first.length + last.length || !text.startsWith(first) || !text.endsWith(last)) {
+        return false;
+    }
+    let pos = first.length;
+    const end = text.length - last.length;
+    for (let i = 1; i < parts.length - 1; i++) {
+        const part = parts[i];
+        if (part === '') {
+            continue;
+        }
+        const found = text.indexOf(part, pos);
+        if (found === -1 || found + part.length > end) {
+            return false;
+        }
+        pos = found + part.length;
+    }
+    return true;
 }
 
 /**
@@ -32,7 +54,7 @@ export function ruleMatchesUrl(rule: Pick<Rule, 'scope'>, url: string): boolean 
     }
     const {kind, value, includeQuery} = rule.scope;
     if (kind === 'pattern') {
-        return globToRegExp(value).test(target.href.split('#')[0]);
+        return globMatches(value, target.href.split('#')[0]);
     }
     let scoped: URL;
     try {

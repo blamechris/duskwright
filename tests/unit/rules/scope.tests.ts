@@ -120,3 +120,33 @@ describe('defaultScopeFor', () => {
         }
     });
 });
+
+describe('pattern glob matcher', () => {
+    const p = (value: string, url: string) => m({kind: 'pattern', value}, url);
+    test('pathological pattern against a long URL returns quickly', () => {
+        const url = `https://example.com/${'a'.repeat(10000)}`;
+        const start = Date.now();
+        expect(p('*a*a*a*a*a*a*a*a*b', url)).toBe(false);
+        expect(Date.now() - start).toBeLessThan(50);
+    });
+    test('literal-only, leading, trailing and middle stars', () => {
+        expect(p('https://example.com/a', 'https://example.com/a')).toBe(true);
+        expect(p('https://example.com/a', 'https://example.com/ab')).toBe(false);
+        expect(p('*example.com/a', 'https://example.com/a')).toBe(true);
+        expect(p('https://example.com/*', 'https://example.com/')).toBe(true);
+        expect(p('https://*/x/*/z', 'https://example.com/x/y/z')).toBe(true);
+        expect(p('https://*/x/*/z', 'https://example.com/x/y/zz')).toBe(false);
+    });
+    test('consecutive stars collapse; lone star matches everything', () => {
+        expect(p('https://example.com/**a', 'https://example.com/ba')).toBe(true);
+        expect(p('*', 'https://example.com/anything')).toBe(true);
+    });
+    test('prefix and suffix may not overlap', () => {
+        expect(p('https://a.com/x*x/y', 'https://a.com/x/y')).toBe(false);
+        expect(p('https://a.com/x*/y', 'https://a.com/x/y')).toBe(true);
+    });
+    test('middle segments cannot consume the anchored suffix', () => {
+        expect(p('https://a.com/*q*/z', 'https://a.com/q/z')).toBe(true);
+        expect(p('https://a.com/*q*q/z', 'https://a.com/q/z')).toBe(false);
+    });
+});

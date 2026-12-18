@@ -106,6 +106,8 @@ function selectorProblem(selector: string): string | null {
     return null;
 }
 
+const MAX_PATTERN_LENGTH = 2048;
+
 function scopeProblem(scope: Record<string, unknown>): string | null {
     const {kind, value, includeQuery} = scope;
     if (typeof kind !== 'string' || !SCOPE_KINDS.includes(kind)) {
@@ -118,6 +120,9 @@ function scopeProblem(scope: Record<string, unknown>): string | null {
         return 'scope.includeQuery must be a boolean and is only allowed for exact';
     }
     if (kind === 'pattern') {
+        if (value.length > MAX_PATTERN_LENGTH) {
+            return `scope.value for pattern must be at most ${MAX_PATTERN_LENGTH} characters`;
+        }
         return value.trim() === '' ? 'scope.value must be a non-empty string' : null;
     }
     const url = parseHttpUrl(value);

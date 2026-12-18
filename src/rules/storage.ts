@@ -46,7 +46,9 @@ export async function getRules(): Promise<LoadedRules> {
             continue;
         }
         const result = migrate(record);
-        if (result.ok) {
+        if (result.ok && key !== ruleKey(result.rule.id)) {
+            invalid.push({key, reason: 'record id does not match its storage key'});
+        } else if (result.ok) {
             rules.push(result.rule);
         } else {
             invalid.push({key, reason: result.reason});

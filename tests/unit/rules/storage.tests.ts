@@ -135,3 +135,11 @@ test('deleteRule removes only that rule', async () => {
     await deleteRule(rule(1).id);
     expect((await getRules()).rules.map((r) => r.id)).toEqual([rule(2).id]);
 });
+
+test('a record stored under a key that does not match its id is reported invalid', async () => {
+    const r = rule(1);
+    local[ruleKey('other-id')] = r;
+    const {rules, invalid} = await getRules();
+    expect(rules).toEqual([]);
+    expect(invalid.map((i) => i.key)).toEqual([ruleKey('other-id')]);
+});

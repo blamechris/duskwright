@@ -19,6 +19,10 @@ records every place the implementation differs from that interface.
    http(s) origin plus path without query or fragment, `exact` an http(s) URL, `pattern` a non-empty
    string. Only http and https scopes are accepted. Patterns are globs where `*` matches any run of
    characters; regex patterns are not supported in v1.
+   A `prefix` value must include the path (`https://a.com/` is accepted, `https://a.com` is
+   rejected; use the `origin` kind for a whole origin). Pattern globs match against the normalized
+   URL href (fragment removed) and are not themselves normalized, so `:443` in a pattern never
+   matches. Pattern length is capped at 2048 characters.
 5. **`frameUrl`, when present, must be an http(s) URL.**
 6. **`selector` gets a structural check only**: non-empty, at most 4096 characters, no control
    characters, balanced brackets, parentheses and quotes. Whether it is valid CSS is not checked at the
