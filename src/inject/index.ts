@@ -5,6 +5,9 @@ import {generateUID} from '../utils/uid';
 import {HOMEPAGE_URL} from '../utils/links';
 import {activateTheme} from '@plus/utils/theme';
 
+import {clearUserRules, onThemeApplied} from '../picker/apply';
+import {listenForPickerToggle} from '../picker';
+
 import {writeEnabledForHost} from './cache';
 import {runDarkThemeDetector, stopDarkThemeDetector} from './detector';
 import {createOrUpdateDynamicTheme, removeDynamicTheme, cleanDynamicThemeCache} from './dynamic-theme';
@@ -101,6 +104,7 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
             removeDynamicTheme();
             createOrUpdateStyle(css, message.type === MessageTypeBGtoCS.ADD_STATIC_THEME ? 'static' : 'filter');
             writeEnabledForHost(true);
+            onThemeApplied();
             if (detectDarkTheme) {
                 runDarkThemeDetector((hasDarkTheme) => {
                     if (hasDarkTheme) {
@@ -116,6 +120,7 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
             removeDynamicTheme();
             createOrUpdateStyle(css, 'filter');
             writeEnabledForHost(true);
+            onThemeApplied();
             if (detectDarkTheme) {
                 runDarkThemeDetector((hasDarkTheme) => {
                     if (hasDarkTheme) {
@@ -131,6 +136,7 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
             removeStyle();
             createOrUpdateDynamicTheme(theme, fixes, isIFrame);
             writeEnabledForHost(true);
+            onThemeApplied();
             if (detectDarkTheme) {
                 runDarkThemeDetector((hasDarkTheme) => {
                     if (hasDarkTheme) {
@@ -155,6 +161,7 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
             removeDynamicTheme();
             stopDarkThemeDetector();
             writeEnabledForHost(false);
+            clearUserRules();
             break;
         default:
             break;
@@ -180,6 +187,7 @@ runColorSchemeChangeDetector((isDark) =>
 );
 
 chrome.runtime.onMessage.addListener(onMessage);
+listenForPickerToggle();
 sendConnectionOrResumeMessage(MessageTypeCStoBG.DOCUMENT_CONNECT);
 
 function onPageHide(e: PageTransitionEvent) {

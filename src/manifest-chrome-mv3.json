@@ -9,6 +9,14 @@
         },
         "default_popup": "ui/popup/index.html"
     },
+    "commands": {
+        "toggle-picker": {
+            "suggested_key": {
+                "default": "Alt+Shift+D"
+            },
+            "description": "Toggle the element picker"
+        }
+    },
     "options_ui": {
         "page": "ui/popup/index.html"
     },

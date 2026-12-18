@@ -18,7 +18,7 @@ export const EXTENSION_PATH = join(HERE, '../../build/release/chrome-mv3');
  * while the page's own observer has already fired. Snapshot diffing alone would have let
  * them ship.
  */
-const RECORDER = `
+export const RECORDER = `
 ${OWNERSHIP_RUNTIME}
 
 window.__purityLog = [];
