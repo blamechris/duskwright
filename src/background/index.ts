@@ -5,6 +5,8 @@ import {emulateColorScheme, isSystemDarkModeEnabled} from '../utils/media-query'
 import {DebugMessageTypeBGtoCS, DebugMessageTypeBGtoUI, DebugMessageTypeCStoBG} from '../utils/message';
 import {isFirefox} from '../utils/platform';
 
+import {registerPickerCommand} from '../picker/command';
+
 import {Extension} from './extension';
 import {makeChromiumHappy} from './make-chromium-happy';
 import {setNewsForTesting} from './newsmaker';
@@ -51,6 +53,7 @@ type TestMessage = {
 
 // Start extension
 const extension = Extension.start();
+registerPickerCommand();
 
 const welcome = `  /''''\\
  (0)==(0)

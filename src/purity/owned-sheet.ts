@@ -27,6 +27,7 @@ export const SLOT_BAND = {
     ROOT_VARS: 60,
     SYNC: 70,
     OVERRIDE: 80,
+    USER_RULES: 85,
     /** Static and CSS-filter modes. They never run alongside the dynamic engine, so this only fixes the slot's place. */
     MODE: 90,
 } as const;

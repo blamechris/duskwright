@@ -234,6 +234,10 @@ jobs:
         run: npm ci
       - if: steps.check.outputs.ready == 'true'
         run: npx playwright install --with-deps chromium
+      # The e2e specs load the real extension from build/release/chrome-mv3, as the purity
+      # harness does. Without a build there is no service worker and every spec times out.
+      - if: steps.check.outputs.ready == 'true'
+        run: npm run build
       - if: steps.check.outputs.ready == 'true'
         run: npm run test:e2e
 
