@@ -60,7 +60,7 @@ function __purityIsOurs(node) {
     if (cls.contains('darkreader') || cls.contains('duskwright')) {
         return true;
     }
-    if (el.id === 'duskwright-theme' || el.id === 'duskwright-host') {
+    if (el.id === 'duskwright-host') {
         return true;
     }
     return false;
@@ -131,20 +131,16 @@ export function isViolation(m: MutationDesc): boolean {
         return true;
     }
 
-    // childList on a page-owned target. §2 permits us to add OUR OWN nodes in two places:
-    // a single <style> fallback in <head>, and our overlay host on <html>. Adding or
-    // removing anything else — including transiently — is observable by the page.
+    // childList on a page-owned target. Adding or removing anything — including transiently,
+    // and including a node that is provably ours — is observable by the page. ADR 0008 moved
+    // every style we write into constructed sheets, so the only node of ours that may still
+    // touch the page's tree is the overlay host on <html> (E4).
     const touched = [...m.added, ...m.removed];
     if (touched.length === 0) {
         return false;
     }
-    const allOurs = touched.every((n) => n.ours);
-    if (!allOurs) {
-        // We moved or removed a node belonging to the page.
-        return true;
-    }
-    const host = m.target.tag;
-    return !(host === 'head' || host === 'html');
+    const onlyOverlayHost = touched.every((n) => n.ours && n.id === 'duskwright-host');
+    return !(onlyOverlayHost && m.target.tag === 'html');
 }
 
 /** Group violations by the ADR 0001 site they correspond to, for a readable failure. */

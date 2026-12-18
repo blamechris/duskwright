@@ -10,8 +10,10 @@
 // style they shadow, so a page `<style>` inserted before an existing one gets its slot before.
 
 import type {CSSBuilder} from '../inject/dynamic-theme/stylesheet-modifier';
+import {logWarn} from '../inject/utils/log';
 import {isFirefox} from '../utils/platform';
 
+import {splitRules} from './base-split';
 import {findSlotInsertIndex} from './slot-order';
 import type {OrderedSlot} from './slot-order';
 
@@ -35,6 +37,8 @@ export interface SlotOptions {
     anchor?: Node | null;
     /** The grouping rule's prelude, without braces. Defaults to `@media screen`. */
     wrapper?: string;
+    /** A name to find the slot's CSS by, for exports (`getSlotCSS`). */
+    label?: string;
 }
 
 export interface OwnedSlot {
@@ -45,6 +49,11 @@ export interface OwnedSlot {
     reset(): CSSBuilder;
     /** The slot's grouping rule, without touching the sheet. */
     readonly builder: CSSBuilder;
+    /**
+     * Replace the slot's content with the rules parsed from `css`. The grouping rule keeps its
+     * place; a rule the browser rejects is skipped, as a `<style>` would drop it.
+     */
+    setText(css: string): void;
     /**
      * Re-seat the slot at the index its anchor's current document position calls for, carrying
      * its rules with it. The old rule is deleted only after the new one is in place, so the
@@ -57,6 +66,7 @@ export interface OwnedSlot {
 
 interface SlotRecord extends OrderedSlot<Node> {
     rule: CSSGroupingRule;
+    label: string | null;
 }
 
 interface OwnedSheet {
@@ -67,9 +77,28 @@ interface OwnedSheet {
 
 const DEFAULT_WRAPPER = '@media screen';
 
+// The content scripts of one extension share the isolated world's `window` but not their module
+// state. `fallback.ts` is its own bundle and writes into the same document sheet the engine
+// later uses, so the sheet itself is registered on a global both bundles reach (ADR 0008 D-D).
+interface SharedRegistry {
+    byRoot: WeakMap<OwnedRoot, CSSStyleSheet>;
+    sheets: WeakSet<CSSStyleSheet>;
+}
+
+declare global {
+    interface Window {
+        __duskwrightOwnedSheets?: SharedRegistry;
+        /** Set by the early fallback content script; the engine removes it once it has its own. */
+        __duskwrightFallback?: {remove(): void};
+    }
+}
+
+function registry(): SharedRegistry {
+    return window.__duskwrightOwnedSheets ??= {byRoot: new WeakMap(), sheets: new WeakSet()};
+}
+
 const sheetsByRoot = new WeakMap<OwnedRoot, OwnedSheet>();
 const liveRoots = new Set<WeakRef<OwnedRoot>>();
-const ownedSheets = new WeakSet<CSSStyleSheet>();
 
 const getAdoptedSheets: (root: OwnedRoot) => CSSStyleSheet[] = isFirefox ?
     (root) => (root.adoptedStyleSheets as any).wrappedJSObject ?? root.adoptedStyleSheets :
@@ -81,6 +110,13 @@ const constructSheet: () => CSSStyleSheet = isFirefox ?
         return new pageWindow.CSSStyleSheet();
     } :
     () => new CSSStyleSheet();
+
+/** Parse `css` the way a `<style>` would, in a scratch sheet that is never attached. */
+function parseRules(css: string): CSSRuleList {
+    const scratch = constructSheet();
+    scratch.replaceSync(css);
+    return scratch.cssRules;
+}
 
 function compareDocumentOrder(a: Node, b: Node): number {
     if (a === b) {
@@ -95,15 +131,21 @@ function compareDocumentOrder(a: Node, b: Node): number {
 
 /** Is this sheet one of ours? Page-sheet walkers use it to skip our output. */
 export function isOwnedSheet(sheet: CSSStyleSheet): boolean {
-    return ownedSheets.has(sheet);
+    return registry().sheets.has(sheet);
 }
 
 function getOwned(root: OwnedRoot): OwnedSheet {
     let owned = sheetsByRoot.get(root);
     if (!owned) {
-        owned = {sheet: constructSheet(), slots: [], ref: new WeakRef(root)};
+        const shared = registry();
+        let sheet = shared.byRoot.get(root);
+        if (!sheet) {
+            sheet = constructSheet();
+            shared.byRoot.set(root, sheet);
+            shared.sheets.add(sheet);
+        }
+        owned = {sheet, slots: [], ref: new WeakRef(root)};
         sheetsByRoot.set(root, owned);
-        ownedSheets.add(owned.sheet);
     }
     liveRoots.add(owned.ref);
     return owned;
@@ -152,7 +194,7 @@ export function acquireSlot(root: OwnedRoot, options: SlotOptions): OwnedSlot {
     }
 
     const placed = place(`${wrapper} {}`, entry);
-    const record: SlotRecord = {...entry, rule: placed.rule};
+    const record: SlotRecord = {...entry, rule: placed.rule, label: options.label ?? null};
     slots.splice(placed.position, 0, record);
 
     return {
@@ -165,6 +207,21 @@ export function acquireSlot(root: OwnedRoot, options: SlotOptions): OwnedSlot {
                 record.rule.deleteRule(i);
             }
             return record.rule as unknown as CSSBuilder;
+        },
+        setText(css) {
+            attach(root, owned);
+            const rules = parseRules(css);
+            const target = record.rule;
+            for (let i = target.cssRules.length - 1; i >= 0; i--) {
+                target.deleteRule(i);
+            }
+            for (let i = 0; i < rules.length; i++) {
+                try {
+                    target.insertRule(rules[i].cssText, target.cssRules.length);
+                } catch (err) {
+                    logWarn('Owned sheet rejected a rule', rules[i].cssText, err);
+                }
+            }
         },
         move() {
             const at = slots.indexOf(record);
@@ -214,6 +271,18 @@ export function getSlotRules(root: OwnedRoot, band: number): CSSRule[] {
     return rules;
 }
 
+/** The CSS held by the slots carrying `label`, in sheet order. */
+export function getSlotCSS(root: OwnedRoot, label: string): string {
+    const owned = sheetsByRoot.get(root);
+    const parts: string[] = [];
+    owned?.slots.forEach((slot) => {
+        if (slot.label === label) {
+            parts.push(Array.from(slot.rule.cssRules).map((rule) => rule.cssText).join('\n'));
+        }
+    });
+    return parts.filter(Boolean).join('\n');
+}
+
 /**
  * Teardown. The sheet stays in `adoptedStyleSheets` — removing it would mean splicing the
  * page's array — so it is emptied and disabled instead, and `acquireSlot` re-enables it.
@@ -233,4 +302,80 @@ export function releaseOwnedSheets(): void {
         owned.slots.length = 0;
         owned.sheet.disabled = true;
     });
+}
+
+/** What the engine's text writers need from a stylesheet-like target: somewhere to put CSS text. */
+export interface TextSink {
+    textContent: string | null;
+}
+
+/** A slot written as text, the way upstream wrote a `<style>`'s `textContent`. */
+export interface TextSlot extends TextSink {
+    /** The slot's grouping rule, or null for a split slot that spans two. */
+    readonly builder: CSSBuilder | null;
+    remove(): void;
+}
+
+export function acquireTextSlot(root: OwnedRoot, options: SlotOptions): TextSlot {
+    const slot = acquireSlot(root, options);
+    let text = '';
+    return {
+        get textContent() {
+            return text;
+        },
+        set textContent(css: string | null) {
+            text = css ?? '';
+            slot.setText(text);
+        },
+        get builder() {
+            return slot.builder;
+        },
+        remove: () => slot.remove(),
+    };
+}
+
+/**
+ * The fallback, user-agent and text styles (ADR 0008 D-C): normal declarations in
+ * `@layer duskwright-base`, `!important` declarations in an unlayered slot before the sync slots.
+ */
+export function acquireBaseSlots(root: OwnedRoot, label?: string): TextSlot {
+    const normalSlot = acquireSlot(root, {band: SLOT_BAND.BASE_NORMAL, wrapper: '@layer duskwright-base', label});
+    const importantSlot = acquireSlot(root, {band: SLOT_BAND.BASE_IMPORTANT, label});
+    let text = '';
+    return {
+        get textContent() {
+            return text;
+        },
+        set textContent(css: string | null) {
+            text = css ?? '';
+            const split = splitRules(parseRules(text));
+            // The layered half keeps the `media="screen"` the upstream `<style>` carried.
+            normalSlot.setText(split.normal ? `@media screen {\n${split.normal}\n}` : '');
+            importantSlot.setText(split.important);
+        },
+        builder: null,
+        remove() {
+            normalSlot.remove();
+            importantSlot.remove();
+        },
+    };
+}
+
+/** For `fallback.ts`: publish a handle the engine can use to take the early fallback away. */
+export function registerFallback(base: TextSlot): void {
+    window.__duskwrightFallback = {
+        remove() {
+            base.remove();
+            delete window.__duskwrightFallback;
+        },
+    };
+}
+
+/** Remove the early fallback's slots, if `fallback.ts` made any. */
+export function removeFallback(): void {
+    window.__duskwrightFallback?.remove();
+}
+
+export function hasFallback(): boolean {
+    return window.__duskwrightFallback !== undefined;
 }

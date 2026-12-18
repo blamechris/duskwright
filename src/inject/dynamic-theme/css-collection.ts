@@ -1,7 +1,7 @@
 import {formatCSS} from '../../utils/css-text/format-css';
 import {loadAsDataURL} from '../../utils/network';
 import {getMatches} from '../../utils/text';
-import {getSlotRules, SLOT_BAND} from '../../purity/owned-sheet';
+import {getSlotCSS, getSlotRules, SLOT_BAND} from '../../purity/owned-sheet';
 
 const blobRegex = /url\(\"(blob\:.*?)\"\)/g;
 
@@ -36,20 +36,20 @@ const banner = `/*
 export async function collectCSS(): Promise<string> {
     const css = [banner];
 
-    function addStaticCSS(selector: string, comment: string) {
-        const staticStyle = document.querySelector(selector);
-        if (staticStyle && staticStyle.textContent) {
+    function addStaticCSS(label: string, comment: string) {
+        const staticCSS = getSlotCSS(document, label);
+        if (staticCSS) {
             css.push(`/* ${comment} */`);
-            css.push(staticStyle.textContent);
+            css.push(staticCSS);
             css.push('');
         }
     }
 
-    addStaticCSS('.darkreader--fallback', 'Fallback Style');
-    addStaticCSS('.darkreader--user-agent', 'User-Agent Style');
-    addStaticCSS('.darkreader--text', 'Text Style');
-    addStaticCSS('.darkreader--invert', 'Invert Style');
-    addStaticCSS('.darkreader--variables', 'Variables Style');
+    addStaticCSS('darkreader--fallback', 'Fallback Style');
+    addStaticCSS('darkreader--user-agent', 'User-Agent Style');
+    addStaticCSS('darkreader--text', 'Text Style');
+    addStaticCSS('darkreader--invert', 'Invert Style');
+    addStaticCSS('darkreader--variables', 'Variables Style');
 
     const modifiedCSS: string[] = [];
     getSlotRules(document, SLOT_BAND.SYNC).forEach((rule) => {
@@ -63,7 +63,7 @@ export async function collectCSS(): Promise<string> {
         css.push('');
     }
 
-    addStaticCSS('.darkreader--override', 'Override Style');
+    addStaticCSS('darkreader--override', 'Override Style');
 
     return css.join('\n');
 }

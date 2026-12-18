@@ -1,4 +1,5 @@
 import type {Theme} from '../../definitions';
+import type {TextSink} from '../../purity/owned-sheet';
 import type {RGBA} from '../../utils/color';
 import {getRGBValues, parseColorWithCache} from '../../utils/color';
 import {getParenthesesRange} from '../../utils/text';
@@ -603,7 +604,7 @@ export class VariablesStore {
         this.onRootVariableDefined = callback;
     }
 
-    putRootVars(styleElement: HTMLStyleElement, theme: Theme): void {
+    putRootVars(styleElement: TextSink, theme: Theme): void {
         const declarations = new Map<string, string>();
         iterateCSSDeclarations(document.documentElement.style, (property, value) => {
             if (isVariable(property)) {
@@ -626,15 +627,7 @@ export class VariablesStore {
         }
         cssLines.push('}');
         const cssText = cssLines.join('\n');
-        const sheet = styleElement.sheet;
-        if (sheet) {
-            if (sheet.cssRules.length > 0) {
-                sheet.deleteRule(0);
-            }
-            sheet.insertRule(cssText);
-        } else {
-            styleElement.textContent = cssText;
-        }
+        styleElement.textContent = cssText;
     }
 }
 

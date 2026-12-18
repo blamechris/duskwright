@@ -1,5 +1,7 @@
 import {parseColorWithCache, rgbToHexString, type RGBA} from '../../utils/color';
 
+import type {CSSBuilder} from './stylesheet-modifier';
+
 interface RegisteredColor {
     parsed: RGBA;
     background?: {
@@ -24,18 +26,18 @@ interface ColorPalette {
     text: RGBA[];
 }
 
-let variablesSheet: CSSStyleSheet | null;
+let variablesSheet: Pick<CSSBuilder, 'cssRules'> | null;
 
 const registeredColors = new Map<string, RegisteredColor>();
 
-export function registerVariablesSheet(sheet: CSSStyleSheet): void {
+export function registerVariablesSheet(sheet: Pick<CSSBuilder, 'cssRules'>): void {
     variablesSheet = sheet;
     const types: ColorType[] = ['background', 'text', 'border'];
     registeredColors.forEach((registered) => {
         types.forEach((type) => {
             if (registered[type]) {
                 const {variable, value} = registered[type];
-                (variablesSheet?.cssRules[0] as CSSStyleRule)?.style.setProperty(variable, value);
+                (variablesSheet?.cssRules[0] as unknown as CSSStyleRule)?.style.setProperty(variable, value);
             }
         });
     });
@@ -73,8 +75,8 @@ export function registerColor(type: ColorType, parsed: RGBA, value: string): str
 
     const variable = `--darkreader-${type}-${hex.replace('#', '')}`;
     registered[type] = {variable, value};
-    if ((variablesSheet?.cssRules[0] as CSSStyleRule)?.style) {
-        (variablesSheet?.cssRules[0] as CSSStyleRule).style.setProperty(variable, value);
+    if ((variablesSheet?.cssRules[0] as unknown as CSSStyleRule)?.style) {
+        (variablesSheet?.cssRules[0] as unknown as CSSStyleRule).style.setProperty(variable, value);
     }
 
     return getRegisteredVariableValue(type, registered);

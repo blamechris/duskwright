@@ -61,8 +61,7 @@ const READ_STYLESHEETS = `
 (() => {
     const isOurNode = (owner) => Boolean(owner && owner.nodeType === 1 && (
         owner.classList?.contains('darkreader') ||
-        owner.classList?.contains('duskwright') ||
-        owner.id === 'duskwright-theme'
+        owner.classList?.contains('duskwright')
     ));
 
     const textOf = (sheet) => {
@@ -139,7 +138,7 @@ const READ_COMPUTED = `
 /** Remove nodes we can prove are ours, so the remaining HTML is the page's own. */
 const STRIP_OURS = `
 (() => {
-    const ours = document.querySelectorAll('.darkreader, .duskwright, #duskwright-theme, #duskwright-host');
+    const ours = document.querySelectorAll('.darkreader, .duskwright, #duskwright-host');
     ours.forEach((el) => el.remove());
     return document.documentElement.outerHTML;
 })()

@@ -222,3 +222,27 @@ test('a managed <style> the page moves has its override re-seated to the new doc
         await close();
     }
 });
+
+// ADR 0008 D-C. The fallback, user-agent and text styles used to sit first in <head>, so every
+// page rule beat them. In the owned sheet they sort after every page sheet, so their normal
+// declarations live in `@layer duskwright-base` (every unlayered page declaration beats them)
+// and their `!important` declarations are lifted out, unlayered, ahead of the sync slots.
+test('D-C: base declarations lose to page rules the engine did not override, and lose to sync !important', async () => {
+    const {page, close} = await open('base-layer-cascade.html', {selector: '.ref-parent', authored: 'rgb(204, 0, 0)'});
+    try {
+        const c = await colors(page, ['#inh', '#plain', '.ref-parent', 'mark.plain', 'mark.page', 'mark.lay']);
+        // a{color:inherit} inside a coloured parent keeps inheriting; the base link colour loses.
+        expect(c['#inh'], 'page `a{color:inherit}` must beat the base `a{color:…}`').toBe(c['.ref-parent']);
+        expect(c['#plain'], 'a link outside the parent takes the base link colour').not.toBe(c['.ref-parent']);
+        // Page unlayered beats base layered; base layered beats page layered.
+        expect(c['mark.page'], 'an unlayered page declaration must beat the layered base').toBe('rgb(255, 255, 0)');
+        expect(c['mark.lay'], 'the base layer is declared after the page layer, so the base wins').toBe(c['mark.plain']);
+        expect(c['mark.plain']).not.toBe('rgb(255, 255, 0)');
+        // The page's `html{background-color:#fff !important}` is themed by a sync override, which
+        // must come after the base's own `html{background-color:… !important}`.
+        const bg = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+        expect(lightness(bg), `html background ${bg} should be dark`).toBeLessThan(90);
+    } finally {
+        await close();
+    }
+});

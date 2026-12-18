@@ -9,13 +9,12 @@ import {throttle} from '../../utils/throttle';
 import {generateUID} from '../../utils/uid';
 import {parsedURLCache} from '../../utils/url';
 import {setDocumentVisibilityListener, documentIsVisible, removeDocumentVisibilityListener} from '../../utils/visibility';
-import {removeNode, watchForNodePosition, iterateShadowHosts, isDOMReady, removeDOMReadyListener, cleanReadyStateCompleteListeners, addDOMReadyListener, setIsDOMReady} from '../utils/dom';
+import {removeNode, iterateShadowHosts, isDOMReady, removeDOMReadyListener, cleanReadyStateCompleteListeners, addDOMReadyListener, setIsDOMReady} from '../utils/dom';
 import {logInfo, logWarn} from '../utils/log';
 
 import type {AdoptedStyleSheetManager} from './adopted-style-manger';
 import {createAdoptedStyleSheetOverride, canHaveAdoptedStyleSheets} from './adopted-style-manger';
 import {combineFixes, findRelevantFix} from './fixes';
-import {getStyleInjectionMode, injectStyleAway, removeStyleContainer} from './injection';
 import {overrideInlineStyle, getInlineOverrideStyle, attachInlineStyleSheet, commitInlineStyles, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
 import {changeMetaThemeColorWhenAvailable, restoreMetaThemeColor} from './meta-theme-color';
 import {modifyBackgroundColor, modifyBorderColor, modifyForegroundColor} from './modify-colors';
@@ -24,8 +23,8 @@ import {clearColorPalette, getColorPalette, registerVariablesSheet, releaseVaria
 import {filterSelectors, cleanFilterSelectors, addFilterSelector} from './selectors';
 import type {StyleElement, StyleManager} from './style-manager';
 import {manageStyle, getManageableStyles, cleanLoadingLinks, setIgnoredCSSURLs} from './style-manager';
-import {injectProxy} from './stylesheet-proxy';
-import {isOwnedSheet, releaseOwnedSheets} from '../../purity/owned-sheet';
+import {acquireBaseSlots, acquireTextSlot, isOwnedSheet, releaseOwnedSheets, removeFallback, SLOT_BAND} from '../../purity/owned-sheet';
+import type {OwnedRoot, TextSlot} from '../../purity/owned-sheet';
 import {rewriteCatalogMarkers} from '../../purity/catalog-markers';
 import {resolveSchemeSelectors} from '../../purity/scheme-selectors';
 import {variablesStore} from './variables';
@@ -44,71 +43,41 @@ let isIFrame: boolean | null = null;
 let ignoredImageAnalysisSelectors: string[] = [];
 let ignoredInlineSelectors: string[] = [];
 
-let staticStyleMap = new WeakMap<ParentNode, Map<string, HTMLStyleElement>>();
+// Every static style is a slot of the owned sheet for its root (ADR 0008), never a node.
+let staticStyleMap = new WeakMap<OwnedRoot, Map<string, TextSlot>>();
 
-function createOrUpdateStyle(className: string, root: ParentNode = document.head || document): HTMLStyleElement {
-    let element: HTMLStyleElement | null = root.querySelector(`.${className}`);
-    if (!staticStyleMap.has(root)) {
-        staticStyleMap.set(root, new Map());
+const BASE_STYLES = ['darkreader--fallback', 'darkreader--user-agent', 'darkreader--text'];
+const STATIC_BANDS: {[className: string]: number} = {
+    'darkreader--invert': SLOT_BAND.INVERT,
+    'darkreader--inline': SLOT_BAND.INLINE,
+    'darkreader--variables': SLOT_BAND.VARIABLES,
+    'darkreader--root-vars': SLOT_BAND.ROOT_VARS,
+    'darkreader--override': SLOT_BAND.OVERRIDE,
+};
+
+function createOrUpdateStyle(className: string, root: OwnedRoot = document): TextSlot {
+    let classMap = staticStyleMap.get(root);
+    if (!classMap) {
+        classMap = new Map();
+        staticStyleMap.set(root, classMap);
     }
-    const classMap = staticStyleMap.get(root)!;
-    if (element) {
-        classMap.set(className, element);
-    } else if (classMap.has(className)) {
-        element = classMap.get(className)!;
-    } else {
-        element = document.createElement('style');
-        element.classList.add('darkreader');
-        element.classList.add(className);
-        element.media = 'screen';
-        element.textContent = '';
-        classMap.set(className, element);
+    let slot = classMap.get(className);
+    if (!slot) {
+        slot = BASE_STYLES.includes(className) ?
+            acquireBaseSlots(root, className) :
+            acquireTextSlot(root, {band: STATIC_BANDS[className], label: className});
+        classMap.set(className, slot);
     }
-    return element;
-}
-
-/**
- * Note: This function is used only with MV2.
- */
-function createOrUpdateScript(className: string, root: ParentNode = document.head || document): HTMLScriptElement {
-    let element: HTMLScriptElement | null = root.querySelector(`.${className}`);
-    if (!element) {
-        element = document.createElement('script');
-        element.classList.add('darkreader');
-        element.classList.add(className);
-    }
-    return element;
-}
-
-const nodePositionWatchers = new Map<string, ReturnType<typeof watchForNodePosition>>();
-
-function setupNodePositionWatcher(node: Node, alias: string, callback?: () => void) {
-    nodePositionWatchers.has(alias) && nodePositionWatchers.get(alias)!.stop();
-    nodePositionWatchers.set(alias, watchForNodePosition(node, 'head', callback));
-}
-
-function stopStylePositionWatchers() {
-    forEach(nodePositionWatchers.values(), (watcher) => watcher.stop());
-    nodePositionWatchers.clear();
-}
-
-function injectStaticStyle(style: HTMLStyleElement, prevNode: Node | null, watchAlias: string, callback?: () => void) {
-    const mode = getStyleInjectionMode();
-    if (mode === 'next') {
-        document.head.insertBefore(style, prevNode ? prevNode.nextSibling : document.head.firstChild);
-        setupNodePositionWatcher(style, watchAlias, callback);
-    } else if (mode === 'away') {
-        injectStyleAway(style);
-    }
+    return slot;
 }
 
 const scheduleInversionStyleUpdate = throttle(() => {
-    const invertStyle = document.head?.querySelector<HTMLStyleElement>('.darkreader--invert');
+    const invertStyle = staticStyleMap.get(document)?.get('darkreader--invert');
     if (invertStyle) {
         setInversionStyleValue(invertStyle);
     }
     shadowRootsWithOverrides.forEach((root) => {
-        const shadowInvertStyle = root.querySelector<HTMLStyleElement>('.darkreader--invert');
+        const shadowInvertStyle = staticStyleMap.get(root)?.get('darkreader--invert');
         if (shadowInvertStyle) {
             setInversionStyleValue(shadowInvertStyle);
         }
@@ -122,7 +91,7 @@ setFilterSelectorHandler((selector, type) => {
     }
 });
 
-function setInversionStyleValue(invertStyle: HTMLStyleElement) {
+function setInversionStyleValue(invertStyle: TextSlot) {
     if (!theme) {
         return;
     }
@@ -204,11 +173,11 @@ function setInversionStyleValue(invertStyle: HTMLStyleElement) {
 function createStaticStyleOverrides() {
     const fallbackStyle = createOrUpdateStyle('darkreader--fallback', document);
     fallbackStyle.textContent = getModifiedFallbackStyle(theme!, {strict: true});
-    injectStaticStyle(fallbackStyle, null, 'fallback');
+    // The early fallback (fallback.ts) has done its job now that the engine has its own.
+    removeFallback();
 
     const userAgentStyle = createOrUpdateStyle('darkreader--user-agent');
     userAgentStyle.textContent = getModifiedUserAgentStyle(theme!, isIFrame!, theme!.styleSystemControls);
-    injectStaticStyle(userAgentStyle, fallbackStyle, 'user-agent');
 
     const textStyle = createOrUpdateStyle('darkreader--text');
     if (theme!.useFont || theme!.textStroke > 0) {
@@ -216,18 +185,15 @@ function createStaticStyleOverrides() {
     } else {
         textStyle.textContent = '';
     }
-    injectStaticStyle(textStyle, userAgentStyle, 'text');
 
     const invertStyle = createOrUpdateStyle('darkreader--invert');
     setInversionStyleValue(invertStyle);
-    injectStaticStyle(invertStyle, textStyle, 'invert');
 
     const inlineStyle = createOrUpdateStyle('darkreader--inline');
     inlineStyle.textContent = getInlineOverrideStyle();
     // The inline sheet is no longer static: it holds one rule per distinct inline declaration
     // and is refilled as elements are discovered. See ADR 0004.
     attachInlineStyleSheet(inlineStyle);
-    injectStaticStyle(inlineStyle, invertStyle, 'inline');
 
     const variableStyle = createOrUpdateStyle('darkreader--variables');
     const selectionColors = theme?.selectionColor ? getSelectionColor(theme) : null;
@@ -241,11 +207,9 @@ function createStaticStyleOverrides() {
         `   --darkreader-selection-text: ${selectionColors?.foregroundColorSelection ?? 'initial'};`,
         `}`,
     ].join('\n');
-    injectStaticStyle(variableStyle, inlineStyle, 'variables', () => registerVariablesSheet(variableStyle.sheet!));
-    registerVariablesSheet(variableStyle.sheet!);
+    registerVariablesSheet(variableStyle.builder!);
 
-    const rootVarsStyle = createOrUpdateStyle('darkreader--root-vars');
-    injectStaticStyle(rootVarsStyle, variableStyle, 'root-vars');
+    createOrUpdateStyle('darkreader--root-vars');
 
     const enableStyleSheetsProxy = !(fixes && fixes.disableStyleSheetsProxy);
     const enableCustomElementRegistryProxy = !(fixes && fixes.disableCustomElementRegistryProxy);
@@ -253,66 +217,28 @@ function createStaticStyleOverrides() {
     if (__CHROMIUM_MV3__) {
         // Notify the dedicated injector of the data.
         document.dispatchEvent(new CustomEvent('__darkreader__stylesheetProxy__arg', {detail: {enableStyleSheetsProxy, enableCustomElementRegistryProxy}}));
-    } else {
-        const proxyScript = createOrUpdateScript('darkreader--proxy');
-        proxyScript.append(`(${injectProxy})(${enableStyleSheetsProxy}, ${enableCustomElementRegistryProxy})`);
-        document.head.insertBefore(proxyScript, rootVarsStyle.nextSibling);
-        proxyScript.remove();
     }
+    // Builds that are not MV3 used to inject the proxy through a `<script>` inserted into the
+    // page's <head>. That is a node insertion, so those builds now run without the proxy.
 
     const overrideStyle = createOrUpdateStyle('darkreader--override');
     overrideStyle.textContent = fixes && fixes.css ? replaceCSSTemplates(fixes.css) : '';
-    injectStaticStyle(overrideStyle, document.head.lastChild, 'override');
 }
 
 const shadowRootsWithOverrides = new Set<ShadowRoot>();
 
-function createShadowStaticStyleOverridesInner(root: ShadowRoot) {
+function createShadowStaticStyleOverrides(root: ShadowRoot) {
     const inlineStyle = createOrUpdateStyle('darkreader--inline', root);
     inlineStyle.textContent = getInlineOverrideStyle();
     // A shadow root needs its own copy: an attribute selector in the document sheet does not
     // reach into it.
     attachInlineStyleSheet(inlineStyle);
-    root.insertBefore(inlineStyle, root.firstChild);
     const overrideStyle = createOrUpdateStyle('darkreader--override', root);
     overrideStyle.textContent = fixes && fixes.css ? replaceCSSTemplates(fixes.css) : '';
-    root.insertBefore(overrideStyle, inlineStyle.nextSibling);
 
     const invertStyle = createOrUpdateStyle('darkreader--invert', root);
     setInversionStyleValue(invertStyle);
-    root.insertBefore(invertStyle, overrideStyle.nextSibling);
     shadowRootsWithOverrides.add(root);
-}
-
-function delayedCreateShadowStaticStyleOverrides(root: ShadowRoot): void {
-    const observer = new MutationObserver((mutations, observer) => {
-        // Disconnect observer immediately before making any other changes
-        observer.disconnect();
-
-        // Do not make any changes unless Dark Reader's fixes have been removed
-        for (const {type, removedNodes} of mutations) {
-            if (type === 'childList') {
-                for (const {nodeName, className} of removedNodes as any) {
-                    if (nodeName === 'STYLE' && ['darkreader darkreader--inline', 'darkreader darkreader--override', 'darkreader darkreader--invert'].includes(className)) {
-                        createShadowStaticStyleOverridesInner(root);
-                        return;
-                    }
-                }
-            }
-        }
-    });
-    observer.observe(root, {childList: true});
-}
-
-function createShadowStaticStyleOverrides(root: ShadowRoot) {
-    // The shadow DOM may not be populated yet and the custom element implementation
-    // may assume that unpopulated shadow root is empty and inadvertently remove
-    // Dark Reader's overrides
-    const delayed = root.firstChild === null;
-    createShadowStaticStyleOverridesInner(root);
-    if (delayed) {
-        delayedCreateShadowStaticStyleOverrides(root);
-    }
 }
 
 function replaceCSSTemplates($cssText: string) {
@@ -342,11 +268,7 @@ function replaceCSSTemplates($cssText: string) {
 }
 
 function cleanFallbackStyle() {
-    const fallback = (
-        staticStyleMap.get(document.head)?.get('darkreader--fallback') ||
-        staticStyleMap.get(document)?.get('darkreader--fallback') ||
-        document.querySelector('.darkreader--fallback')
-    );
+    const fallback = staticStyleMap.get(document)?.get('darkreader--fallback');
     if (fallback) {
         fallback.textContent = '';
     }
@@ -566,7 +488,6 @@ function watchForUpdates() {
 
 function stopWatchingForUpdates() {
     styleManagers.forEach((manager) => manager.pause());
-    stopStylePositionWatchers();
     stopWatchingForStyleChanges();
     stopWatchingForInlineStyles();
     removeDOMReadyListener(onDOMReady);
@@ -795,7 +716,8 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
         };
 
         if (isDRLocked()) {
-            removeNode(document.querySelector('.darkreader--fallback'));
+            removeFallback();
+            cleanFallbackStyle();
         } else if (isAnotherDarkReaderInstanceActive()) {
             interceptOldScript({
                 success,
@@ -811,7 +733,6 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
     } else {
         if (!isFirefox) {
             const fallbackStyle = createOrUpdateStyle('darkreader--fallback');
-            document.documentElement.appendChild(fallbackStyle);
             fallbackStyle.textContent = getModifiedFallbackStyle(theme, {strict: true});
         }
 
@@ -835,7 +756,6 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
 
 function removeProxy() {
     document.dispatchEvent(new CustomEvent('__darkreader__cleanUp'));
-    removeNode(document.head.querySelector('.darkreader--proxy'));
 }
 
 const cleaners: Array<() => void> = [];
@@ -922,34 +842,17 @@ function setupDocumentPiPFontFix(): void {
 export function removeDynamicTheme(): void {
     // Nothing to un-write here any more: the theme no longer marks <html>.
     cleanDynamicThemeCache();
-    removeNode(document.querySelector('.darkreader--fallback'));
+    removeFallback();
+    staticStyleMap = new WeakMap();
     if (document.head) {
-        const selectors = [
-            '.darkreader--user-agent',
-            '.darkreader--text',
-            '.darkreader--invert',
-            '.darkreader--inline',
-            '.darkreader--override',
-            '.darkreader--variables',
-            '.darkreader--root-vars',
-            'meta[name="darkreader"]',
-        ];
-
         restoreMetaThemeColor();
-        selectors.forEach((selector) => removeNode(document.head.querySelector(selector)));
-        staticStyleMap = new WeakMap();
         removeProxy();
     }
-    shadowRootsWithOverrides.forEach((root) => {
-        removeNode(root.querySelector('.darkreader--inline'));
-        removeNode(root.querySelector('.darkreader--override'));
-    });
     shadowRootsWithOverrides.clear();
     forEach(styleManagers.keys(), (el) => removeManager(el));
     loadingStyles.clear();
     cleanLoadingLinks();
     forEach(document.querySelectorAll('.darkreader'), removeNode);
-    removeStyleContainer();
 
     adoptedStyleManagers.forEach((manager) => manager.destroy());
     adoptedStyleManagers.splice(0);

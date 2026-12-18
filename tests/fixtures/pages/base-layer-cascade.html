@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Base layer cascade (ADR 0008 D-C)</title>
+<style>
+/* An important declaration the engine themes: the sync override must beat our base important. */
+html{background-color:#fff !important}
+body{margin:0;padding:24px;font:16px system-ui;color:#111}
+/* Inherit: the engine emits no override for it, so only the cascade position of our base
+   `a{color:...}` decides. The page rule must win. */
+.parent{color:rgb(204,0,0)}
+.parent a{color:inherit}
+.ref-parent{color:rgb(204,0,0)}
+/* Unlayered page declaration the engine refuses (`Mark` is a system colour): it beats our
+   layered base `mark{color:...}`. */
+mark.page{color:Mark}
+</style>
+<!-- A layered page declaration: our base layer is declared after it, so the base wins. -->
+<style>
+@layer pg{ mark.lay{color:Mark} }
+</style></head>
+<body>
+<div class="parent"><a id="inh" href="#">inherits the parent's colour</a></div>
+<a id="plain" href="#">a plain link, themed by the base style</a>
+<p><mark class="plain">plain mark</mark> <mark class="page">page-unlayered Mark</mark> <mark class="lay">page-layered Mark</mark></p>
+<p class="ref-parent">ref parent</p>
+</body>
+</html>

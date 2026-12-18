@@ -1,3 +1,5 @@
+import {acquireBaseSlots, hasFallback, registerFallback} from '../purity/owned-sheet';
+
 import {wasEnabledForHost} from './cache';
 
 declare const __FIREFOX_MV2__: boolean;
@@ -6,7 +8,7 @@ if (
     document.documentElement instanceof HTMLHtmlElement &&
     matchMedia('(prefers-color-scheme: dark)').matches &&
     wasEnabledForHost() !== false &&
-    !document.querySelector('.darkreader--fallback') &&
+    !hasFallback() &&
     !document.querySelector('.darkreader') &&
     !(__FIREFOX_MV2__ && window !== top)
 ) {
@@ -26,27 +28,11 @@ if (
         '    background-color: #878787 !important;',
         '}',
     ].join('\n');
-    const fallback = document.createElement('style');
-    fallback.classList.add('darkreader');
-    fallback.classList.add('darkreader--fallback');
-    fallback.media = 'screen';
+    // ADR 0008 D-D: the fallback lives in the owned document sheet, not in a node of ours. The
+    // engine, in the other content script, finds the handle on the shared isolated-world window.
+    const fallback = acquireBaseSlots(document);
     fallback.textContent = css;
-
-    if (document.head) {
-        document.head.append(fallback);
-    } else {
-        const root = document.documentElement;
-        root.append(fallback);
-        const observer = new MutationObserver(() => {
-            if (document.head) {
-                observer.disconnect();
-                if (fallback.isConnected) {
-                    document.head.append(fallback);
-                }
-            }
-        });
-        observer.observe(root, {childList: true});
-    }
+    registerFallback(fallback);
 }
 
 if (__FIREFOX_MV2__ && (location.host === 'teams.live.com' || location.host === 'teams.microsoft.com')) {
