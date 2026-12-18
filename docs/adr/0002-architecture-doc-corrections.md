@@ -61,6 +61,43 @@ justified exception**, not a general licence for page-world code. Concretely:
 
 This exception must be revisited in E2, not assumed settled.
 
+**Resolved (2026-12-17, issue #25): kept as a narrow exception, with the observed deviations below.**
+
+Evidence, measured in the repo's Playwright Chromium with and without the extension:
+
+- The purity specs for `css-in-js.html` and `adopted-stylesheets.html` are green with the proxy
+  installed. These two specs were not changed to wait for the proxy, so they do not by themselves
+  prove it was active. `tests/purity/proxy-observation.spec.ts` does: it polls for the proxy flag
+  (the proxy installs when the dynamic theme starts, not at document start) before probing, so
+  that spec cannot pass vacuously.
+- The proxy writes no DOM node, attribute or stylesheet of the page. The `documentElement.dataset`
+  write is gone (ADR 0001 item 9).
+- It was not strictly observation-only. Measured against the unpatched build, wrappers that
+  re-listed arguments changed what page JS saw: `deleteRule()` with no argument deleted rule 0
+  instead of throwing `TypeError`, `replaceSync()` with no argument cleared the sheet,
+  `insertRule()` threw `SyntaxError` instead of `TypeError`, `define()`/`attachShadow()` with
+  missing arguments threw a different `TypeError`, and `replace()` on a non-constructed sheet whose
+  rejection the page handled, plus `define()` with an invalid name, each produced an extra
+  `unhandledrejection` (the extension's own derived promise had no rejection handler). The
+  wrappers now forward `arguments` unchanged, and `replace()` returns a single derived promise
+  (`promise.then(report)`) with nothing else attached to it, so a rejection the page leaves
+  unhandled raises exactly one `unhandledrejection` for the promise the page holds, and a handled
+  one raises none. The spec compares, with and without the extension: return values and thrown
+  errors (name and message) of the patched functions on the probed inputs, the
+  `unhandledrejection` events of a handled `replace()` rejection, and the event count, reason name
+  and `event.promise` identity of an unhandled one. It does not cover every argument shape or every
+  patched member. Remaining difference: `replace()` now returns a promise derived from the native
+  one, so it settles one microtask later than native and is not the native promise object; the
+  resolved value (the sheet) and rejection reason are the same.
+- The proxy's `__darkreader__disableConflictingPlugins` listener called the page's
+  `WPDarkMode.deactivate()`, a call into page-owned code. It is removed, along with its dispatch.
+
+Remaining deviations, accepted: `document.styleSheets` and `adoptedStyleSheets` getters return
+wrappers (different object identity, and `styleSheets` omits our own sheets); on baidu.com,
+brilliant.org and www.vy.no, `getElementsByTagName('style')` / `childNodes` filter out our
+elements; the proxy dispatches `__darkreader__*` events on page nodes that page listeners can see.
+None of these mutate page state; all make the extension detectable.
+
 ### C3 — `src/generators/modify-colors.ts` does not exist (§7, low impact)
 
 **Doc says:** keep `src/generators/modify-colors.ts`.

@@ -660,12 +660,6 @@ function interceptOldScript({success, failure}: {success: () => void; failure: (
     queueMicrotask(success);
 }
 
-function disableConflictingPlugins() {
-    if (document.documentElement.hasAttribute('data-wp-dark-mode-preset')) {
-        document.dispatchEvent(new CustomEvent('__darkreader__disableConflictingPlugins'));
-    }
-}
-
 function selectRelevantFix(documentURL: string, fixes: DynamicThemeFix[] | null): DynamicThemeFix | null {
     if (!fixes) {
         return null;
@@ -786,7 +780,6 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
 
     const ready = () => {
         const success = () => {
-            disableConflictingPlugins();
             // ADR 0001 item 7: data-darkreader-mode / -scheme used to be written onto <html>
             // here. <html> is page-owned. The scheme is now resolved statically into our own
             // catalog CSS (resolveSchemeSelectors), and nothing read the mode attribute.
