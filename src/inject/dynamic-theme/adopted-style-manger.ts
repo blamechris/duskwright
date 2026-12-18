@@ -2,6 +2,8 @@ import type {Theme} from '../../definitions';
 import {forEach} from '../../utils/array';
 import {isFirefox} from '../../utils/platform';
 
+import {isOwnedSheet, reattachOwnedSheet} from '../../purity/owned-sheet';
+
 import {iterateCSSRules} from './css-rules';
 import {defineSheetScope} from './style-scope';
 import {createStyleSheetModifier} from './stylesheet-modifier';
@@ -11,6 +13,12 @@ document.addEventListener('__darkreader__inlineScriptsAllowed', () => canUseShee
 
 const overrides = new WeakSet<CSSStyleSheet>();
 const overridesBySource = new WeakMap<CSSStyleSheet, CSSStyleSheet>();
+
+// Sheets we wrote ourselves: this manager's per-source overrides and the owned sheet (ADR 0008).
+// Neither is page content, so neither is a source to theme.
+function isOurSheet(sheet: CSSStyleSheet): boolean {
+    return overrides.has(sheet) || isOwnedSheet(sheet);
+}
 
 export interface AdoptedStyleSheetManager {
     render(theme: Theme, ignoreImageAnalysis: string[]): void;
@@ -38,7 +46,7 @@ export function createAdoptedStyleSheetOverride(node: Document | ShadowRoot): Ad
 
     function iterateSourceSheets(iterator: (sheet: CSSStyleSheet) => void) {
         forEach(getAdoptedSheets(node), (sheet) => {
-            if (!overrides.has(sheet)) {
+            if (!isOurSheet(sheet)) {
                 iterator(sheet);
             }
             defineSheetScope(sheet, node);
@@ -103,7 +111,7 @@ export function createAdoptedStyleSheetOverride(node: Document | ShadowRoot): Ad
         if (count === 1) {
             // MS Copilot issue, where there is an empty `:root {}` style at the beginning.
             // Counting all the rules for all the shadow DOM elements can be expensive.
-            const rule = getAdoptedSheets(node)[0].cssRules[0];
+            const rule = getAdoptedSheets(node).find((s) => !isOurSheet(s))!.cssRules[0];
             return rule instanceof CSSStyleRule ? rule.style.length : count;
         }
         return count;
@@ -114,11 +122,13 @@ export function createAdoptedStyleSheetOverride(node: Document | ShadowRoot): Ad
 
     function render(theme: Theme, ignoreImageAnalysis: string[]) {
         clear();
+        // The page may have reassigned the array since we last rendered, dropping our sheet.
+        reattachOwnedSheet(node);
 
         const sheets = getAdoptedSheets(node);
         for (let i = sheets.length - 1; i >= 0; i--) {
             const sheet = sheets[i];
-            if (overrides.has(sheet)) {
+            if (isOurSheet(sheet)) {
                 continue;
             }
 
@@ -168,7 +178,7 @@ export function createAdoptedStyleSheetOverride(node: Document | ShadowRoot): Ad
         callbackRequested = true;
         queueMicrotask(() => {
             callbackRequested = false;
-            const sheets = getAdoptedSheets(node).filter((s) => !overrides.has(s));
+            const sheets = getAdoptedSheets(node).filter((s) => !isOurSheet(s));
             sheets.forEach((sheet) => overridesBySource.delete(sheet));
             callback(sheets);
         });

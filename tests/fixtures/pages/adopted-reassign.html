@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Page reassigns adoptedStyleSheets</title>
+<style id="doc-style">body{background:#fff;color:#111;font:16px system-ui;margin:0;padding:24px}.doc{color:#222}</style></head>
+<body>
+<p class="doc">doc: styled by a document &lt;style&gt;</p>
+<p class="ad">ad: styled by a sheet the page adopted</p>
+<div id="host"></div>
+<script>
+// The page keeps its own sheets and, later, reassigns the whole array - which drops any sheet
+// the extension appended. The spec calls these after theming has settled.
+const adSheet = new CSSStyleSheet();
+adSheet.replaceSync('.ad{color:#222}');
+document.adoptedStyleSheets = [adSheet];
+
+const shadow = document.getElementById('host').attachShadow({mode: 'open'});
+shadow.innerHTML = '<style id="shadow-style">:host{display:block}.sh{color:#222}</style><p class="sh">sh: styled by a shadow-root &lt;style&gt;</p>';
+const shSheet = new CSSStyleSheet();
+shSheet.replaceSync('.sha{color:#222}');
+shadow.adoptedStyleSheets = [shSheet];
+const sha = document.createElement('p');
+sha.className = 'sha';
+sha.textContent = 'sha: styled by a sheet adopted into the shadow root';
+shadow.appendChild(sha);
+
+window.reassignDocument = () => { document.adoptedStyleSheets = [adSheet]; };
+window.reassignShadow = () => { shadow.adoptedStyleSheets = [shSheet]; };
+window.touchDocumentStyle = () => { document.getElementById('doc-style').textContent += '/* touched */'; };
+window.touchShadowStyle = () => { shadow.getElementById('shadow-style').textContent += '/* touched */'; };
+</script>
+</body>
+</html>
