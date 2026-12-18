@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sheet order pin (ADR 0007 D3)</title>
+<!-- Sheet A: declarations the engine themes. -->
+<style id="sheet-a">
+body{background:#fff;font:16px system-ui;margin:0;padding:24px}
+.wrap{color:#555}
+.pin{color:#111}
+.ref{color:#111}
+</style>
+<!-- Sheet B, later in the document: carries a declaration the engine REFUSES to override
+     (the engine does not recognise the system colour `Mark`, so it emits nothing for it). Upstream's
+     A A' B B' order paints B's raw yellow; the owned sheet puts every override after every page
+     sheet, so A's override wins. -->
+<style id="sheet-b">
+.pin{color:Mark}
+</style></head>
+<body>
+<div class="wrap"><p class="pin">pin: sheet B says Mark (not overridden), sheet A's override says its own colour</p></div>
+<p class="ref">ref: the colour sheet A's .pin rule themes to</p>
+</body>
+</html>

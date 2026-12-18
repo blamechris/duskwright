@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>@import chain order</title>
+<!-- The imported sheet sets .imp red. The importing sheet's own later rule sets it blue, and a
+     second <style> sets .late green. Resolution order must be: import, own rule, next sheet. -->
+<style id="first">
+@import url("import-chain.css");
+body{background:#fff;font:16px system-ui;margin:0;padding:24px;color:#111}
+.imp{color:rgb(0,0,200)}
+.ref-blue{color:rgb(0,0,200)}
+.ref-red{color:rgb(200,0,0)}
+.ref-green{color:rgb(0,160,0)}
+</style>
+<style id="second">
+.late{color:rgb(0,160,0)}
+</style></head>
+<body>
+<p class="imp">imp: the import says red, the importing sheet says blue after it</p>
+<p class="late">late: the import says red, a later sheet says green</p>
+<p class="ref-blue">ref blue</p><p class="ref-red">ref red</p><p class="ref-green">ref green</p>
+</body>
+</html>

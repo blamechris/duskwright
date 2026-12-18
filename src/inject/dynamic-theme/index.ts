@@ -25,6 +25,7 @@ import {filterSelectors, cleanFilterSelectors, addFilterSelector} from './select
 import type {StyleElement, StyleManager} from './style-manager';
 import {manageStyle, getManageableStyles, cleanLoadingLinks, setIgnoredCSSURLs} from './style-manager';
 import {injectProxy} from './stylesheet-proxy';
+import {isOwnedSheet, releaseOwnedSheets} from '../../purity/owned-sheet';
 import {rewriteCatalogMarkers} from '../../purity/catalog-markers';
 import {resolveSchemeSelectors} from '../../purity/scheme-selectors';
 import {variablesStore} from './variables';
@@ -495,7 +496,10 @@ function unwrap<T>(value: T): T {
 function handleAdoptedStyleSheets(node: ShadowRoot | Document) {
     if (canHaveAdoptedStyleSheets(node)) {
         forEach(isFirefox ? unwrap(node.adoptedStyleSheets) : node.adoptedStyleSheets, (s) => {
-            variablesStore.addRulesForMatching(s.cssRules);
+            // Our own sheet is output, not page content: its rules are not page variables.
+            if (!isOwnedSheet(s)) {
+                variablesStore.addRulesForMatching(s.cssRules);
+            }
         });
         const newManger = createAdoptedStyleSheetOverride(node);
         adoptedStyleManagers.push(newManger);
@@ -949,6 +953,8 @@ export function removeDynamicTheme(): void {
 
     adoptedStyleManagers.forEach((manager) => manager.destroy());
     adoptedStyleManagers.splice(0);
+    // After every manager has released its slot: empty and disable the owned sheets (ADR 0008).
+    releaseOwnedSheets();
 
     metaObserver && metaObserver.disconnect();
     scheduleInversionStyleUpdate.cancel();

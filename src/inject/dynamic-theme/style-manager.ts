@@ -6,13 +6,15 @@ import {isShadowDomSupported, isSafari, isFirefox} from '../../utils/platform';
 import {getMatchesWithOffsets} from '../../utils/text';
 import {getAbsoluteURL, isRelativeHrefOnAbsolutePath} from '../../utils/url';
 import {readCSSFetchCache, writeCSSFetchCache} from '../cache';
-import {watchForNodePosition, removeNode, iterateShadowHosts, addReadyStateCompleteListener} from '../utils/dom';
+import {iterateShadowHosts, addReadyStateCompleteListener} from '../utils/dom';
 import {logInfo, logWarn} from '../utils/log';
+import {acquireSlot, SLOT_BAND} from '../../purity/owned-sheet';
+import type {OwnedSlot} from '../../purity/owned-sheet';
 
 import {replaceCSSRelativeURLsWithAbsolute, replaceCSSFontFace, getCSSURLValue, cssImportRegex, getCSSBaseBath, ignoredMedia} from './css-rules';
-import {getStyleInjectionMode, injectStyleAway} from './injection';
 import {bgFetch} from './network';
 import {createStyleSheetModifier} from './stylesheet-modifier';
+import type {CSSBuilder} from './stylesheet-modifier';
 import {createSheetWatcher} from './watch/sheet-changes';
 
 declare global {
@@ -115,7 +117,6 @@ export function getManageableStyles(node: Node | null, results: StyleElement[] =
     return results;
 }
 
-const syncStyleSet = new WeakSet<HTMLStyleElement | SVGStyleElement>();
 const corsCopies = new WeakMap<StyleElement, CSSStyleSheet>();
 const corsCopiesTextLengths = new WeakMap<StyleElement, number>();
 
@@ -127,20 +128,9 @@ export function cleanLoadingLinks(): void {
 }
 
 export function manageStyle(element: StyleElement, {update, loadingStart, loadingEnd}: {update: () => void; loadingStart: () => void; loadingEnd: () => void}): StyleManager {
-    const inMode = getStyleInjectionMode();
-
-    let syncStyle: HTMLStyleElement | SVGStyleElement | null = null;
-
-    if (inMode === 'next') {
-        const prevStyles: HTMLStyleElement[] = [];
-        let next: Element | null = element;
-        while ((next = next.nextElementSibling) && next.matches('.darkreader')) {
-            prevStyles.push(next as HTMLStyleElement);
-        }
-        syncStyle = prevStyles.find((el) => el.matches('.darkreader--sync') && !syncStyleSet.has(el)) || null;
-    }
-
-    let syncStylePositionWatcher: ReturnType<typeof watchForNodePosition> | null = null;
+    // The override for this page sheet lives in a slot of the owned sheet for the root the page
+    // sheet belongs to (ADR 0008). No node is ever inserted into the page.
+    let slot: OwnedSlot | null = null;
 
     let cancelAsyncOperations = false;
     let isOverrideEmpty = true;
@@ -225,29 +215,6 @@ export function manageStyle(element: StyleElement, {update, loadingStart, loadin
         logInfo('[getRulesSync] Using cssRules.');
         !cssRules && logWarn('[getRulesSync] cssRules is null, trying again.');
         return cssRules;
-    }
-
-    function insertStyle() {
-        if (inMode === 'next') {
-            if (element.nextSibling !== syncStyle) {
-                element.parentNode!.insertBefore(syncStyle!, element.nextSibling);
-            }
-        } else if (inMode === 'away') {
-            injectStyleAway(syncStyle!);
-        }
-    }
-
-    function createSyncStyle() {
-        syncStyle = element instanceof SVGStyleElement ?
-            document.createElementNS('http://www.w3.org/2000/svg', 'style') :
-            document.createElement('style');
-        syncStyle.classList.add('darkreader');
-        syncStyle.classList.add('darkreader--sync');
-        syncStyle.media = 'screen';
-        if (element.title) {
-            syncStyle.title = element.title;
-        }
-        syncStyleSet.add(syncStyle);
     }
 
     let isLoadingRules = false;
@@ -387,46 +354,15 @@ export function manageStyle(element: StyleElement, {update, loadingStart, loadin
 
         cancelAsyncOperations = false;
 
-        function removeCSSRulesFromSheet(sheet: CSSStyleSheet) {
-            if (!sheet) {
-                return;
-            }
-            for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
-                sheet.deleteRule(i);
-            }
-        }
-
-        function prepareOverridesSheet(): CSSStyleSheet {
-            if (!syncStyle) {
-                createSyncStyle();
-            }
-
-            syncStylePositionWatcher && syncStylePositionWatcher.stop();
-            insertStyle();
-
-            // Firefox issue: Some websites get CSP warning,
-            // when `textContent` is not set (e.g. pypi.org).
-            // But for other websites (e.g. facebook.com)
-            // some images disappear when `textContent`
-            // is initially set to an empty string.
-            if (syncStyle!.sheet == null) {
-                syncStyle!.textContent = '';
-            }
-
-            const sheet = syncStyle!.sheet;
-
-            removeCSSRulesFromSheet(sheet!);
-
-            if (syncStylePositionWatcher) {
-                syncStylePositionWatcher.run();
-            } else if (inMode === 'next') {
-                syncStylePositionWatcher = watchForNodePosition(syncStyle!, 'prev-sibling', () => {
-                    forceRenderStyle = true;
-                    buildOverrides();
+        function prepareOverridesSheet(): CSSBuilder {
+            if (!slot) {
+                const rootNode = element.getRootNode();
+                slot = acquireSlot(rootNode instanceof ShadowRoot ? rootNode : document, {
+                    band: SLOT_BAND.SYNC,
+                    anchor: element,
                 });
             }
-
-            return syncStyle!.sheet!;
+            return slot.reset();
         }
 
         function buildOverrides() {
@@ -440,7 +376,7 @@ export function manageStyle(element: StyleElement, {update, loadingStart, loadin
                 force,
                 isAsyncCancelled,
             });
-            isOverrideEmpty = !syncStyle!.sheet || syncStyle!.sheet!.cssRules.length === 0;
+            isOverrideEmpty = !slot || slot.builder.cssRules.length === 0;
             if (sheetModifier.shouldRebuildStyle()) {
                 // "update" function schedules rebuilding the style
                 // ideally to wait for link loading, because some sites put links any time,
@@ -486,14 +422,14 @@ export function manageStyle(element: StyleElement, {update, loadingStart, loadin
     function pause() {
         observer.disconnect();
         cancelAsyncOperations = true;
-        syncStylePositionWatcher && syncStylePositionWatcher.stop();
         sheetChangeWatcher.stop();
     }
 
     function destroy() {
         pause();
         corsCopies.delete(element);
-        removeNode(syncStyle);
+        slot?.remove();
+        slot = null;
         loadingEnd();
         if (rejectorsForLoadingLinks.has(loadingLinkId)) {
             const reject = rejectorsForLoadingLinks.get(loadingLinkId);
@@ -513,7 +449,7 @@ export function manageStyle(element: StyleElement, {update, loadingStart, loadin
     let moveCount = 0;
 
     function restore() {
-        if (!syncStyle) {
+        if (!slot) {
             return;
         }
 
@@ -523,9 +459,10 @@ export function manageStyle(element: StyleElement, {update, loadingStart, loadin
             return;
         }
 
-        logWarn('Restore style', syncStyle, element);
-        insertStyle();
-        syncStylePositionWatcher && syncStylePositionWatcher.skip();
+        logWarn('Restore style', element);
+        // The page moved the source element, so the slot's place in document order changed.
+        // Move it, rules and all, so the override is never missing while the re-render is pending.
+        slot.move();
         if (!isOverrideEmpty) {
             forceRenderStyle = true;
             update();

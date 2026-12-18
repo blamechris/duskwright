@@ -1,9 +1,10 @@
 # ADR 0007 — Where the override sheet lives
 
-- **Status:** Proposed
+- **Status:** Accepted (D2 refined by ADR 0008)
 - **Date:** 2026-08-03
 - **Removes:** ADR 0001 item 12 (node insertion into page DOM)
 - **Relates to:** epic E2, issues #20, #21
+- **Refined by:** ADR 0008 — one grouping rule per style (a slot) instead of rule-index ranges
 - **Corrects:** `CLAUDE.md`'s "append only, never reassign" rationale — see D1
 
 ## Context

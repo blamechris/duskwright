@@ -1,7 +1,7 @@
-import {forEach} from '../../utils/array';
 import {formatCSS} from '../../utils/css-text/format-css';
 import {loadAsDataURL} from '../../utils/network';
 import {getMatches} from '../../utils/text';
+import {getSlotRules, SLOT_BAND} from '../../purity/owned-sheet';
 
 const blobRegex = /url\(\"(blob\:.*?)\"\)/g;
 
@@ -52,10 +52,8 @@ export async function collectCSS(): Promise<string> {
     addStaticCSS('.darkreader--variables', 'Variables Style');
 
     const modifiedCSS: string[] = [];
-    (document.querySelectorAll('.darkreader--sync') as NodeListOf<HTMLStyleElement>).forEach((element) => {
-        forEach(element.sheet!.cssRules, (rule) => {
-            rule && rule.cssText && modifiedCSS.push(rule.cssText);
-        });
+    getSlotRules(document, SLOT_BAND.SYNC).forEach((rule) => {
+        rule && rule.cssText && modifiedCSS.push(rule.cssText);
     });
 
     if (modifiedCSS.length) {
