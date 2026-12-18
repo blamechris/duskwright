@@ -6,16 +6,11 @@ import {createFilterMatrix, Matrix} from './utils/matrix';
 import type {SiteFixesIndex} from './utils/parse';
 
 export function createSVGFilterStylesheet(config: Theme, url: string, isTopFrame: boolean, fixes: string, index: SiteFixesIndex): string {
-    let filterValue: string;
-    let reverseFilterValue: string;
-    if (isFirefox) {
-        filterValue = getEmbeddedSVGFilterValue(getSVGFilterMatrixValue(config));
-        reverseFilterValue = getEmbeddedSVGFilterValue(getSVGReverseFilterMatrixValue());
-    } else {
-        // Chrome fails with "Unsafe attempt to load URL ... Domains, protocols and ports must match.
-        filterValue = 'url(#dark-reader-filter)';
-        reverseFilterValue = 'url(#dark-reader-reverse-filter)';
-    }
+    // The filter is embedded as a data: URL so no <svg> has to be inserted into the page. It
+    // applies in every browser, including Chromium, and is subject to the page's CSP
+    // (img-src must allow data:).
+    const filterValue = getEmbeddedSVGFilterValue(getSVGFilterMatrixValue(config));
+    const reverseFilterValue = getEmbeddedSVGFilterValue(getSVGReverseFilterMatrixValue());
     const filterRoot = isFirefox ? 'body' : 'html';
     return cssFilterStyleSheetTemplate(filterRoot, filterValue, reverseFilterValue, config, url, isTopFrame, fixes, index);
 }
