@@ -1,6 +1,6 @@
 # Fixture corpus
 
-31 pages plus two cross-origin assets. Every later epic is measured against this corpus, which is
+32 pages plus two cross-origin assets. Every later epic is measured against this corpus, which is
 why it lands in E1 rather than E7 — there is nothing to measure before it exists.
 
 ```bash
