@@ -90,3 +90,28 @@ test('Esc cancels: no rule stored, overlay removed', async () => {
     expect(await storedRules()).toHaveLength(0);
     expect(await filterOf(TARGET)).toBe('none');
 });
+
+test('a stored selector that smuggles declarations is not applied; a plain one still is', async () => {
+    const prefix = `${servers.pagesOrigin}/${FIXTURE}`;
+    await worker.evaluate(async ({prefix, smuggled, plain}) => {
+        const rule = (selector: string) => ({
+            version: 1,
+            id: crypto.randomUUID(),
+            scope: {kind: 'prefix', value: prefix},
+            selector,
+            selectorMeta: {confidence: 0.9, strategy: 'id', expectedMatches: 1},
+            treatment: 'invert',
+            enabled: true,
+            createdAt: Date.now(),
+            source: 'imported',
+        });
+        const a = rule(smuggled);
+        const b = rule(plain);
+        await chrome.storage.local.set({[`duskwright.rule.${a.id}`]: a, [`duskwright.rule.${b.id}`]: b});
+    }, {prefix, smuggled: `${TARGET} { outline: 7px solid red; b`, plain: SIBLING});
+
+    await page.reload({waitUntil: 'load'});
+    await expect.poll(() => filterOf(SIBLING)).toContain('invert');
+    expect(await filterOf(TARGET)).toBe('none');
+    expect(await page.evaluate((sel) => getComputedStyle(document.querySelector(sel)!).outlineStyle, TARGET)).toBe('none');
+});

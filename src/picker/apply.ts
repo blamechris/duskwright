@@ -13,6 +13,33 @@ import {getRulesForUrl} from '../rules/storage';
 let slot: OwnedSlot | null = null;
 let themeActive = false;
 
+/**
+ * Whether `selector` parses as exactly one plain selector and nothing else.
+ *
+ * The schema only checks a stored selector's shape, and `insertRule` is lenient: measured in
+ * Chromium, `a { background: red; b` followed by ` {}` parses as one rule `a` carrying the
+ * stored declaration plus a nested rule, and `@media all { a` parses as an at-rule. Parsing the
+ * selector alone into a scratch sheet and requiring a single style rule with no declarations
+ * and no nested rules rejects both, so a stored rule can only ever contribute our treatment.
+ */
+export function isPlainSelector(selector: string): boolean {
+    try {
+        const scratch = new CSSStyleSheet();
+        scratch.insertRule(`${selector} {}`);
+        if (scratch.cssRules.length !== 1) {
+            return false;
+        }
+        const rule = scratch.cssRules[0];
+        if (!(rule instanceof CSSStyleRule) || rule.style.length !== 0) {
+            return false;
+        }
+        const nested = (rule as CSSStyleRule & {cssRules?: CSSRuleList}).cssRules;
+        return !nested || nested.length === 0;
+    } catch {
+        return false;
+    }
+}
+
 export function buildRuleCss(rule: Rule): string {
     return `${rule.selector} { filter: invert(1) hue-rotate(180deg) !important; }`;
 }
@@ -39,6 +66,9 @@ export async function applyUserRules(): Promise<void> {
     slot = acquireSlot(document, {band: SLOT_BAND.USER_RULES});
     const builder = slot.reset();
     enabled.forEach((rule) => {
+        if (!isPlainSelector(rule.selector)) {
+            return;
+        }
         try {
             builder.insertRule(buildRuleCss(rule), builder.cssRules.length);
         } catch {
