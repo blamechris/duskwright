@@ -108,6 +108,36 @@ test('page-visible results of patched functions are identical with and without t
     expect(treated).toEqual(clean);
 });
 
+// replace() on a non-constructed sheet rejects. The page does NOT handle it here, so the
+// browser raises exactly one unhandledrejection for the promise the page holds. An extension
+// reaction attached to that promise would mark it handled and suppress the event.
+const UNHANDLED_PROBE = `
+(async () => {
+    const events = [];
+    let held;
+    window.addEventListener('unhandledrejection', (e) => events.push({
+        reason: String(e.reason && e.reason.name),
+        isHeldPromise: e.promise === held,
+    }));
+    const style = document.createElement('style');
+    style.textContent = 'p{color:red}';
+    document.head.appendChild(style);
+    held = style.sheet.replace('x{}');
+    await new Promise((r) => setTimeout(r, 500));
+    return {isPromise: held instanceof Promise, events};
+})()
+`;
+
+test('an unhandled replace() rejection raises the same unhandledrejection with and without the extension', async () => {
+    const treated = await withPage(true, undefined, (page) => page.evaluate(UNHANDLED_PROBE));
+    const clean = await withPage(false, undefined, (page) => page.evaluate(UNHANDLED_PROBE));
+    expect(clean, 'control page must raise exactly one event for the held promise').toEqual({
+        isPromise: true,
+        events: [{reason: 'NotAllowedError', isHeldPromise: true}],
+    });
+    expect(treated).toEqual(clean);
+});
+
 test('the proxy never calls into a page-owned dark-mode plugin', async () => {
     const init = `
         window.__wpDeactivateCalls = 0;

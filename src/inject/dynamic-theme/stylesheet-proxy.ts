@@ -70,16 +70,25 @@ export function injectProxy(enableStyleSheetsProxy: boolean, enableCustomElement
         }
     }
 
-    function reportSheetChangeAsync(sheet: CSSStyleSheet, promise: Promise<any>) {
+    // Returns the promise the page must receive. It is one derived promise carrying no other
+    // reaction, so a rejection the page leaves unhandled still raises exactly one
+    // `unhandledrejection` whose `promise` is the object the page holds.
+    function reportSheetChangeAsync(sheet: CSSStyleSheet, promise: Promise<any>): Promise<any> {
+        if (!(promise && promise instanceof Promise)) {
+            return promise;
+        }
         const {ownerNode} = sheet;
-        if (ownerNode && !isDRSheet(sheet) && promise && promise instanceof Promise) {
-            promise.then(() => ownerNode.dispatchEvent(updateSheetEvent), () => {});
-        }
-        if (adoptedSheetOwners.has(sheet)) {
-            if (promise && promise instanceof Promise) {
-                promise.then(() => onAdoptedSheetChange(sheet), () => {});
+        const notifyOwner = Boolean(ownerNode) && !isDRSheet(sheet);
+        const notifyAdopted = adoptedSheetOwners.has(sheet);
+        return promise.then((result) => {
+            if (notifyOwner) {
+                ownerNode!.dispatchEvent(updateSheetEvent);
             }
-        }
+            if (notifyAdopted) {
+                onAdoptedSheetChange(sheet);
+            }
+            return result;
+        });
     }
 
     override(CSSStyleSheet, 'addRule', (native) => function (...args: any[]) {
@@ -106,9 +115,7 @@ export function injectProxy(enableStyleSheetsProxy: boolean, enableCustomElement
     });
 
     override(CSSStyleSheet, 'replace', (native) => function (...args: any[]) {
-        const returnValue = native.apply(this, args);
-        reportSheetChangeAsync(this, returnValue);
-        return returnValue;
+        return reportSheetChangeAsync(this, native.apply(this, args));
     });
 
     override(CSSStyleSheet, 'replaceSync', (native) => function (...args: any[]) {
