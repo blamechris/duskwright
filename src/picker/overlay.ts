@@ -7,7 +7,7 @@ import type {GeneratedSelector} from './selector';
 export const HOST_ID = 'duskwright-host';
 
 export interface PickerCallbacks {
-    /** The user clicked an element whose selector matches exactly that element. */
+    /** The user clicked, or pressed Enter on, an element whose selector matches exactly that element. */
     onCommit(generated: GeneratedSelector): void;
     /** The overlay was removed, by commit, Esc or `stop()`. */
     onExit(): void;
@@ -28,6 +28,50 @@ export function formatLabel(el: Element, generated: GeneratedSelector): string[]
         lines.push(`cannot save: selector matches ${generated.expectedMatches} elements`);
     }
     return lines;
+}
+
+/**
+ * The element a traversal key moves to, or null for "no move": above <html>, a leaf, the edge of
+ * the siblings, or a key that is not a traversal key. Light DOM only (parentElement, children and
+ * element siblings never cross a shadow boundary), and `host` is skipped wherever it would be the
+ * result, so traversal never lands on our own overlay.
+ */
+export function traverse(from: Element, key: string, host: Element): Element | null {
+    let next: Element | null;
+    switch (key) {
+        case 'ArrowUp':
+            next = from.parentElement;
+            return next === host ? null : next;
+        case 'ArrowDown':
+            next = from.firstElementChild;
+            while (next === host && next) {
+                next = next.nextElementSibling;
+            }
+            return next;
+        case 'ArrowLeft':
+            next = from.previousElementSibling;
+            while (next === host && next) {
+                next = next.previousElementSibling;
+            }
+            return next;
+        case 'ArrowRight':
+            next = from.nextElementSibling;
+            while (next === host && next) {
+                next = next.nextElementSibling;
+            }
+            return next;
+        default:
+            return null;
+    }
+}
+
+const TRAVERSAL_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+function isHandledKey(e: KeyboardEvent): boolean {
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+        return false;
+    }
+    return e.key === 'Enter' || TRAVERSAL_KEYS.includes(e.key);
 }
 
 const SWALLOWED: Array<keyof DocumentEventMap> = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick', 'contextmenu'];
@@ -55,6 +99,7 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
         if (!hovered || !hovered.isConnected) {
             box.style.display = 'none';
             label.style.display = 'none';
+            generated = null;
             return;
         }
         const rect = hovered.getBoundingClientRect();
@@ -83,28 +128,76 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
         e.stopImmediatePropagation();
     }
 
-    function onClick(e: MouseEvent): void {
-        swallow(e);
-        hovered = target(e.clientX, e.clientY);
-        render();
+    /** Commits what `render()` last showed, if it is saveable. Returns whether the picker stopped. */
+    function commit(): boolean {
         if (hovered && generated && generated.expectedMatches === 1) {
             const picked = generated;
             stop();
             callbacks.onCommit(picked);
+            return true;
         }
+        return false;
+    }
+
+    // Stopping on a keydown removes our listeners before the key is released, so the release
+    // would reach the page. Swallow it: the listener runs once, on the next keyup of any key.
+    function swallowReleaseOf(key: string): void {
+        window.addEventListener('keyup', (up) => {
+            if (up.key === key) {
+                swallow(up);
+            }
+        }, {capture: true, once: true});
+    }
+
+    function onClick(e: MouseEvent): void {
+        swallow(e);
+        const clicked = target(e.clientX, e.clientY);
+        // A selection widened or narrowed with the keyboard stays while the click lands inside it.
+        if (!(hovered && clicked && hovered.contains(clicked))) {
+            hovered = clicked;
+        }
+        render();
+        commit();
     }
 
     function onKey(e: KeyboardEvent): void {
         if (e.key === 'Escape') {
             swallow(e);
             stop();
+            swallowReleaseOf('Escape');
+            return;
+        }
+        if (!isHandledKey(e)) {
+            return;
+        }
+        swallow(e);
+        if (e.key === 'Enter') {
+            // Re-render first so the commit uses the page as it is now, as a click does.
+            render();
+            if (commit()) {
+                swallowReleaseOf('Enter');
+            }
+        } else if (hovered) {
+            const next = traverse(hovered, e.key, host);
+            if (next) {
+                hovered = next;
+                render();
+            }
+        }
+    }
+
+    function onKeyRelease(e: KeyboardEvent): void {
+        if (isHandledKey(e)) {
+            swallow(e);
         }
     }
 
     function stop(): void {
         document.removeEventListener('pointermove', onMove, true);
         document.removeEventListener('click', onClick, true);
-        document.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('keyup', onKeyRelease, true);
+        window.removeEventListener('keypress', onKeyRelease, true);
         document.removeEventListener('scroll', render, true);
         SWALLOWED.forEach((type) => document.removeEventListener(type, swallow, true));
         host.remove();
@@ -113,7 +206,11 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
 
     document.addEventListener('pointermove', onMove, true);
     document.addEventListener('click', onClick, true);
-    document.addEventListener('keydown', onKey, true);
+    // Capture listeners on window run before document and element listeners. A page capture
+    // listener on window that was registered before ours still runs first; we cannot beat that.
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKeyRelease, true);
+    window.addEventListener('keypress', onKeyRelease, true);
     document.addEventListener('scroll', render, true);
     SWALLOWED.forEach((type) => document.addEventListener(type, swallow, true));
     document.documentElement.appendChild(host);
