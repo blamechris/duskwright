@@ -227,21 +227,39 @@ test('a managed <style> the page moves has its override re-seated to the new doc
 // page rule beat them. In the owned sheet they sort after every page sheet, so their normal
 // declarations live in `@layer duskwright-base` (every unlayered page declaration beats them)
 // and their `!important` declarations are lifted out, unlayered, ahead of the sync slots.
-test('D-C: base declarations lose to page rules the engine did not override, and lose to sync !important', async () => {
+//
+// The fixture's page rules have the same specificity as the base rules they compete with, so
+// only layering decides. If the base were unlayered, `a.page` and `mark.page` would take the base
+// colour; if its important half stayed in the layer, `html` would paint the base colour.
+test('D-C: layered base normal declarations lose to equal-specificity page rules', async () => {
     const {page, close} = await open('base-layer-cascade.html', {selector: '.ref-parent', authored: 'rgb(204, 0, 0)'});
     try {
-        const c = await colors(page, ['#inh', '#plain', '.ref-parent', 'mark.plain', 'mark.page', 'mark.lay']);
-        // a{color:inherit} inside a coloured parent keeps inheriting; the base link colour loses.
-        expect(c['#inh'], 'page `a{color:inherit}` must beat the base `a{color:…}`').toBe(c['.ref-parent']);
-        expect(c['#plain'], 'a link outside the parent takes the base link colour').not.toBe(c['.ref-parent']);
-        // Page unlayered beats base layered; base layered beats page layered.
+        const c = await colors(page, ['a.page', 'mark.plain', 'mark.page', 'mark.lay']);
+        expect(c['a.page'], 'an unlayered page `a{color:Mark}` must beat the layered base `a{color:…}`').toBe('rgb(255, 255, 0)');
+        expect(c['mark.plain'], 'precondition: the base colours a mark nothing else styles').not.toBe('rgb(255, 255, 0)');
         expect(c['mark.page'], 'an unlayered page declaration must beat the layered base').toBe('rgb(255, 255, 0)');
+        // This one holds with the base layered or not (layer order alone puts the base after `pg`);
+        // it pins that a layered page declaration does not leak through.
         expect(c['mark.lay'], 'the base layer is declared after the page layer, so the base wins').toBe(c['mark.plain']);
-        expect(c['mark.plain']).not.toBe('rgb(255, 255, 0)');
-        // The page's `html{background-color:#fff !important}` is themed by a sync override, which
-        // must come after the base's own `html{background-color:… !important}`.
-        const bg = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
-        expect(lightness(bg), `html background ${bg} should be dark`).toBeLessThan(90);
+    } finally {
+        await close();
+    }
+});
+
+test('D-C: the sync override of a page !important beats the base !important', async () => {
+    const {page, close} = await open('base-layer-cascade.html', {selector: '.ref-parent', authored: 'rgb(204, 0, 0)'});
+    try {
+        const {html, body} = await page.evaluate(() => ({
+            html: getComputedStyle(document.documentElement).backgroundColor,
+            body: getComputedStyle(document.body).backgroundColor,
+        }));
+        // `body` has no page background, so it shows the base `!important` (modified white).
+        // `html` is the page's `#ff0000 !important`, modified by the sync override: a dark red.
+        const [r, g, b] = html.match(/\d+/g)!.map(Number);
+        expect(html, 'html must not paint the base colour: the sync !important lost to the base').not.toBe(body);
+        expect(r, `html background ${html} should be a themed red`).toBeGreaterThan(g + 20);
+        expect(r).toBeGreaterThan(b + 20);
+        expect(lightness(html), `html background ${html} should be dark`).toBeLessThan(90);
     } finally {
         await close();
     }

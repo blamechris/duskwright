@@ -55,14 +55,17 @@ which is precisely how a real violation gets waved through. Isolation costs abou
 buys the only property that matters here: the same input always gives the same answer. Two
 consecutive runs now produce byte-identical results.
 
-## Ownership is decided by node, never by name
+## Ownership is decided by node, not by attribute name
 
 The tempting filter is "ignore anything called `darkreader`". That is precisely backwards:
 `data-darkreader-inline-color` on a page's `<td>` is not our property on our element, it is **our
 name on their element** — the most common violation in the audit. A name-based filter would hide
 all of it.
 
-So: a node is ours only if the extension created it. Everything else — including `<html>`, `<head>`,
+So: the harness recognises our nodes by the marker class (`darkreader`, `duskwright`) or the id
+`duskwright-host` on a node itself, and fails closed: anything it does not recognise is treated as
+the page's. An attribute written onto a page node is a violation whatever it
+is called. Everything else — including `<html>`, `<head>`,
 and `<body>` — is the page's. See `ownership.ts`.
 
 Ownership decides who a node belongs to; it does not make inserting it harmless. Since ADR 0008 the

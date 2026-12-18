@@ -5,12 +5,12 @@
 // property on our element, it is OUR NAME ON THEIR ELEMENT — the single most common
 // violation in ADR 0001, and a name-based filter would hide all of it.
 //
-// So ownership is decided by the NODE, never by the attribute or class name:
+// So an attribute written onto a page node is a violation whatever it is called. A NODE counts
+// as ours only if it carries our marker class (`darkreader`, `duskwright`) or is the overlay host
+// (`#duskwright-host`); the check fails closed:
 //
-//   ours  = a node the extension itself created (its own <style>/<script>, its shadow host)
+//   ours  = a node with one of those markers
 //   page  = literally everything else, including <html>, <head>, and <body>
-//
-// A write to a page-owned node is a violation regardless of what it is named.
 
 /** A serialized description of a DOM node, captured synchronously inside the observer. */
 export interface NodeDesc {

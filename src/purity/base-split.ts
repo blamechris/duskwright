@@ -2,8 +2,8 @@
 //
 // The fallback, user-agent and text styles used to sit at the START of <head>, so every page
 // rule beat them. Adopted sheets sort after every document sheet, so unlayered they would beat
-// page rules the engine did not override (`a{color:inherit}` emits no override, and our
-// `a{color:…}` would win). Their NORMAL declarations therefore go into `@layer duskwright-base`,
+// page rules the engine did not override (a declaration the engine refuses, such as
+// `mark{color:Mark}`, emits no override, and our `mark{color:…}` would win). Their NORMAL declarations therefore go into `@layer duskwright-base`,
 // where every unlayered page declaration beats them. `!important` inside a layer would beat
 // unlayered `!important`, including our own sync overrides, so those declarations are split out
 // into an unlayered copy of the same rule that the owned sheet orders before the sync slots.
@@ -17,6 +17,16 @@ export interface SplitCSS {
 
 function splitStyleRule(rule: CSSStyleRule): SplitCSS {
     const style = rule.style;
+    // A shorthand that contains `var()` is reported as longhands whose values read back empty, so
+    // rebuilding the rule from them would write `margin-top: !important`. Such a rule is kept
+    // whole in the layered half: its normal declarations then lose to page rules as intended,
+    // and its `!important` declarations lose the unlayered-important comparison against the
+    // sync overrides that the split exists to win.
+    for (let i = 0; i < style.length; i++) {
+        if (style.getPropertyValue(style[i]) === '') {
+            return {normal: rule.cssText, important: ''};
+        }
+    }
     const normal: string[] = [];
     const important: string[] = [];
     for (let i = 0; i < style.length; i++) {
@@ -68,7 +78,9 @@ function splitRule(rule: CSSRule): SplitCSS {
             important: inner.important,
         };
     }
-    // `@font-face`, `@keyframes` and the rest have no importance to split.
+    // `@font-face`, `@keyframes` and the rest have no importance to split. `@container` and
+    // `@scope` also land here: they are kept whole in the layered half, so any `!important` inside
+    // them cascades as layered important.
     return {normal: rule.cssText, important: ''};
 }
 

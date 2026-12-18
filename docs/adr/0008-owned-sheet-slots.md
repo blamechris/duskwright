@@ -78,8 +78,10 @@ nothing to hoist.
 
 Upstream put fallback, user-agent and text styles at the start of `<head>`, so every page rule
 beat them. Adopted sheets sort after all document sheets (ADR 0007 M1), so unlayered they would
-beat page rules the engine did not override: for `a{color:inherit}` no override is emitted, and
-our user-agent `a{color:...}` would win.
+beat page rules the engine did not override: for a declaration the engine refuses (a system colour such as
+`mark{color:Mark}`) no override is emitted, and our user-agent `mark{color:...}` would win.
+(`a{color:inherit}` is not such a case: the engine copies it into its sync slot, which sorts
+after the base.)
 
 Layered normal declarations lose to every unlayered page declaration and, being the
 last-declared layer, beat page-layered ones. That is the old behaviour. But `!important` inside
@@ -97,9 +99,13 @@ user-agent style wraps itself in an anonymous `@layer` (`isLayerRuleSupported`),
 recursed into too: its normal half stays in that nested layer inside `duskwright-base`, and its
 important half is lifted out of the layer, since `!important` in any layer beats unlayered
 `!important`. The layered half keeps the `media="screen"` the upstream `<style>` carried.
-Shorthands come back from the CSSOM as longhands, which is equivalent. Pinned by
-`base-layer-cascade.html` (`a{color:inherit}`; page-unlayered vs base-layered; page-layered vs
-base; the sync `!important` override beats base `!important`).
+Shorthands come back from the CSSOM as longhands, which is equivalent, except when a longhand
+reads back empty (a shorthand containing `var()`): that rule is kept whole in the layered half,
+so its `!important` declarations cascade as layered important. `@container` and `@scope` rules
+are also kept whole in the layered half. Pinned by `base-layer-cascade.html`, whose page rules
+have the same specificity as the base rules (`:where()` scoping): page-unlayered `mark{color:Mark}`
+beats the base; page-layered does not leak through; the page's `html{background-color:#f00 !important}`
+paints the sync-modified red, not the base `!important` colour.
 
 ### D-D — fallback.ts and index.ts coordinate through an isolated-world global
 
@@ -183,7 +189,10 @@ exercise the real path end to end.
   is in the shadow tree for a page to clear), and the MV2 `createOrUpdateScript` proxy
   `<script>` path. **Consequence:** builds that are not MV3 no longer inject the stylesheet
   proxy, because that injection was a `<script>` inserted into the page's `<head>`. Chromium
-  MV3, the build this project ships, injects it through the dedicated injector and is unchanged.
+  MV3 injects it through the dedicated injector and is unchanged. The release workflow also
+  publishes a Chrome MV2 artifact (`duskwright-chrome.zip`); that artifact is now degraded: with
+  no stylesheet proxy, a page that mutates sheets through `insertRule` or `replaceSync` is not
+  tracked. This is tracked as a separate issue (drop the MV2 artifact or document it).
 - The `hostsBreakingOnStylePosition` list and `getStyleInjectionMode` are still in
   `injection.ts`, unused (ADR 0007 D4). A follow-up deletes them.
 - The tightened purity harness (`tests/purity/ownership.ts`) treats any childList add or remove

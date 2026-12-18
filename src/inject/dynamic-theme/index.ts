@@ -791,20 +791,35 @@ function setupDocumentPiPFontFix(): void {
         return (docPiP.window?.document as Document) ?? null;
     }
 
+    // The font rules go on a constructed sheet adopted by the PiP document, appended once. A sheet
+    // constructed in this window cannot be adopted by another document (NotAllowedError, measured),
+    // so it is constructed with the PiP window's own constructor.
+    // Each PiP window is a new document, so the sheet is remembered together with its document.
+    let pipFontSheet: CSSStyleSheet | null = null;
+    let pipFontSheetDoc: Document | null = null;
+
     function injectFontCSS(fontCSS: string): void {
         const pipDoc = getPipDoc();
-        if (!pipDoc || pipDoc.querySelector('.darkreader--font-fix')) {
+        const PipSheet = (pipDoc?.defaultView as (Window & {CSSStyleSheet: typeof CSSStyleSheet}) | null | undefined)?.CSSStyleSheet;
+        if (!pipDoc || !PipSheet) {
             return;
         }
-        const style = pipDoc.createElement('style');
-        style.classList.add('darkreader');
-        style.classList.add('darkreader--font-fix');
-        style.textContent = fontCSS;
-        (pipDoc.head || pipDoc.documentElement).appendChild(style);
+        if (!pipFontSheet || pipFontSheetDoc !== pipDoc) {
+            pipFontSheetDoc = pipDoc;
+            pipFontSheet = new PipSheet();
+            pipFontSheet.replaceSync(fontCSS);
+        }
+        pipFontSheet.disabled = false;
+        if (!pipDoc.adoptedStyleSheets.includes(pipFontSheet)) {
+            pipDoc.adoptedStyleSheets.push(pipFontSheet);
+        }
     }
 
     function removeFontCSS(): void {
-        getPipDoc()?.querySelector('.darkreader--font-fix')?.remove();
+        // The sheet stays in the array (append-only); disabling it stops it applying.
+        if (pipFontSheet) {
+            pipFontSheet.disabled = true;
+        }
     }
 
     function onPiPEnter(): void {
