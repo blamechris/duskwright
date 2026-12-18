@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sheets-like document model</title>
+<style>
+body{background:#fff;color:#111;font:14px system-ui;margin:0;padding:16px}
+#grid{display:grid;grid-template-columns:repeat(4,120px);gap:1px;background:#ccc;width:max-content}
+.cell{padding:4px 6px;min-height:20px}
+</style></head>
+<body>
+<h1>Sheets-like document model</h1>
+<p>The Google Sheets failure shape: the page holds a document model, renders it into cells with
+inline <code>style</code> attributes, and reads the rendered DOM back into the model. Anything an
+extension writes into a cell's style or attributes is captured into the model and would be saved
+into the user's document.</p>
+<div id="grid"></div>
+<script>
+// The document model. Colours are authored as hex; the DOM read-back below returns whatever the
+// browser reports (rgb(...)), exactly as a real editor reading `el.style.color` would.
+const model = [];
+const ROWS = 6, COLS = 4;
+const PALETTE = [
+    {color: '#222222', background: '#ffffff', bold: false},
+    {color: '#cc0000', background: '#fff2cc', bold: true},
+    {color: '#0b5394', background: '#cfe2f3', bold: false},
+    {color: '#38761d', background: '#d9ead3', bold: true},
+    {color: '#000000', background: '#ffffff', bold: false},
+    {color: '#666666', background: '#f3f3f3', bold: false},
+];
+for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+        const p = PALETTE[(r * COLS + c) % PALETTE.length];
+        model.push({
+            id: 'R' + (r + 1) + 'C' + (c + 1),
+            value: 'Cell ' + (r + 1) + ',' + (c + 1),
+            color: p.color,
+            background: p.background,
+            bold: p.bold,
+            // Filled in by readBack(): what the DOM said the last time we looked.
+            styleAttr: null,
+            attrs: null,
+            childCount: null,
+        });
+    }
+}
+
+const grid = document.getElementById('grid');
+const byId = new Map();
+for (const cell of model) {
+    const el = document.createElement('div');
+    el.className = 'cell';
+    el.dataset.cellId = cell.id;
+    el.textContent = cell.value;
+    el.setAttribute('style',
+        'color:' + cell.color + ';background-color:' + cell.background +
+        ';font-weight:' + (cell.bold ? 'bold' : 'normal'));
+    grid.appendChild(el);
+    byId.set(cell.id, {cell, el});
+}
+
+// The serialize path: DOM -> model, the way an editor that treats the DOM as truth does it.
+function readCell(cell, el) {
+    cell.color = el.style.color;
+    cell.background = el.style.backgroundColor;
+    cell.bold = el.style.fontWeight === 'bold';
+    cell.styleAttr = el.getAttribute('style');
+    cell.attrs = Array.from(el.attributes)
+        .map((a) => a.name + '=' + a.value)
+        .sort();
+    cell.childCount = el.childNodes.length;
+}
+function readBack() {
+    for (const {cell, el} of byId.values()) {
+        readCell(cell, el);
+    }
+}
+readBack();
+
+// Live sync, as the real editor does: any attribute/child change under the grid is written
+// straight back into the model.
+new MutationObserver((records) => {
+    for (const rec of records) {
+        let el = rec.target;
+        while (el && el !== grid && !(el.dataset && el.dataset.cellId)) {
+            el = el.parentNode;
+        }
+        const entry = el && el.dataset ? byId.get(el.dataset.cellId) : null;
+        if (entry) {
+            readCell(entry.cell, entry.el);
+        }
+    }
+}).observe(grid, {subtree: true, childList: true, attributes: true, characterData: true});
+
+// Canonical JSON of the model, re-read from the DOM first so a write the observer did not see
+// (or that landed in a different microtask) is still captured.
+window.__sheetsModelJSON = () => {
+    readBack();
+    return JSON.stringify(model);
+};
+</script>
+</body>
+</html>
