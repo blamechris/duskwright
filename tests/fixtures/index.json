@@ -25,6 +25,8 @@
      "note": "No DOM text. Only compositing can help — the picker + scoped filter case."},
     {"file": "contenteditable-editor.html", "purityClass": "contenteditable", "epics": ["E2"],
      "note": "Serializes its own innerHTML via MutationObserver — the Google Docs failure shape."},
+    {"file": "sheets-model.html", "epics": ["E2"],
+     "note": "Sheets-like: a JS document model rendered to inline-styled cells and read back from the DOM. Round-trip asserted by sheets-roundtrip.spec.ts."},
 
     {"file": "cors-stylesheet.html", "cause": 1, "epics": ["E7"],
      "note": "Stylesheet from the second origin; cssRules throws SecurityError."},
