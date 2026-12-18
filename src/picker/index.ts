@@ -3,10 +3,10 @@
 
 import {saveRule} from '../rules/storage';
 
-import {applyUserRules} from './apply';
+import {applyUserRules, getRuleStatuses} from './apply';
 import {startPicker} from './overlay';
 import type {PickerSession} from './overlay';
-import {PICKER_TOGGLE_MESSAGE} from './message';
+import {PICKER_TOGGLE_MESSAGE, RULE_STATUS_MESSAGE} from './message';
 import {buildPickedRule} from './rule';
 
 let session: PickerSession | null = null;
@@ -31,9 +31,11 @@ export function togglePicker(): void {
 }
 
 export function listenForPickerToggle(): void {
-    chrome.runtime.onMessage.addListener((message: {type?: string}) => {
+    chrome.runtime.onMessage.addListener((message: {type?: string}, _sender, sendResponse) => {
         if (message?.type === PICKER_TOGGLE_MESSAGE) {
             togglePicker();
+        } else if (message?.type === RULE_STATUS_MESSAGE) {
+            sendResponse(getRuleStatuses());
         }
     });
 }
