@@ -20,7 +20,9 @@ let themeActive = false;
  * Chromium, `a { background: red; b` followed by ` {}` parses as one rule `a` carrying the
  * stored declaration plus a nested rule, and `@media all { a` parses as an at-rule. Parsing the
  * selector alone into a scratch sheet and requiring a single style rule with no declarations
- * and no nested rules rejects both, so a stored rule can only ever contribute our treatment.
+ * and no nested rules rejects both, so a stored selector cannot contribute declarations or
+ * rules of its own. (The check parses `selector {}`, not the emitted rule text; a selector that
+ * leaves the real rule empty or malformed is skipped or emits nothing, never foreign CSS.)
  */
 export function isPlainSelector(selector: string): boolean {
     try {
