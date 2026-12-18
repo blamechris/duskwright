@@ -7,7 +7,7 @@ import type {GeneratedSelector} from './selector';
 export const HOST_ID = 'duskwright-host';
 
 export interface PickerCallbacks {
-    /** The user clicked an element whose selector matches exactly that element. */
+    /** The user clicked, or pressed Enter on, an element whose selector matches exactly that element. */
     onCommit(generated: GeneratedSelector): void;
     /** The overlay was removed, by commit, Esc or `stop()`. */
     onExit(): void;
@@ -99,6 +99,7 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
         if (!hovered || !hovered.isConnected) {
             box.style.display = 'none';
             label.style.display = 'none';
+            generated = null;
             return;
         }
         const rect = hovered.getBoundingClientRect();
@@ -127,12 +128,25 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
         e.stopImmediatePropagation();
     }
 
-    function commit(): void {
+    /** Commits what `render()` last showed, if it is saveable. Returns whether the picker stopped. */
+    function commit(): boolean {
         if (hovered && generated && generated.expectedMatches === 1) {
             const picked = generated;
             stop();
             callbacks.onCommit(picked);
+            return true;
         }
+        return false;
+    }
+
+    // Stopping on a keydown removes our listeners before the key is released, so the release
+    // would reach the page. Swallow it: the listener runs once, on the next keyup of any key.
+    function swallowReleaseOf(key: string): void {
+        window.addEventListener('keyup', (up) => {
+            if (up.key === key) {
+                swallow(up);
+            }
+        }, {capture: true, once: true});
     }
 
     function onClick(e: MouseEvent): void {
@@ -150,6 +164,7 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
         if (e.key === 'Escape') {
             swallow(e);
             stop();
+            swallowReleaseOf('Escape');
             return;
         }
         if (!isHandledKey(e)) {
@@ -157,13 +172,11 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
         }
         swallow(e);
         if (e.key === 'Enter') {
-            // The commit removes our listeners before the key is released; swallow that keyup once.
-            window.addEventListener('keyup', (up) => {
-                if (up.key === 'Enter') {
-                    swallow(up);
-                }
-            }, {capture: true, once: true});
-            commit();
+            // Re-render first so the commit uses the page as it is now, as a click does.
+            render();
+            if (commit()) {
+                swallowReleaseOf('Enter');
+            }
         } else if (hovered) {
             const next = traverse(hovered, e.key, host);
             if (next) {

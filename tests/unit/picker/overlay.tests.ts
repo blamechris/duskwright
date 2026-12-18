@@ -71,7 +71,13 @@ describe('startPicker keyboard traversal', () => {
     let session: PickerSession | null;
     let shadow: ShadowRoot;
     let shadowSpy: jest.SpyInstance;
+    let hadElementFromPoint: boolean;
     let origElementFromPoint: typeof document.elementFromPoint;
+    let pageListeners: Array<[EventTarget, string, (e: Event) => void]>;
+    const listen = (on: EventTarget, type: string, fn: (e: Event) => void) => {
+        on.addEventListener(type, fn);
+        pageListeners.push([on, type, fn]);
+    };
     let committed: GeneratedSelector[];
     let exits: number;
 
@@ -89,7 +95,9 @@ describe('startPicker keyboard traversal', () => {
             shadow = orig.call(this, init);
             return shadow;
         });
+        hadElementFromPoint = Object.prototype.hasOwnProperty.call(document, 'elementFromPoint');
         origElementFromPoint = document.elementFromPoint;
+        pageListeners = [];
         (document as any).elementFromPoint = () => document.getElementById('one');
         committed = [];
         exits = 0;
@@ -101,7 +109,12 @@ describe('startPicker keyboard traversal', () => {
         session?.stop();
         session = null;
         shadowSpy.mockRestore();
-        (document as any).elementFromPoint = origElementFromPoint;
+        pageListeners.forEach(([on, type, fn]) => on.removeEventListener(type, fn));
+        if (hadElementFromPoint) {
+            (document as any).elementFromPoint = origElementFromPoint;
+        } else {
+            delete (document as any).elementFromPoint;
+        }
     });
 
     it('moves the highlight and updates the label selector and confidence live', () => {
@@ -122,10 +135,10 @@ describe('startPicker keyboard traversal', () => {
     it('hides arrow keys from page listeners and prevents their default', () => {
         const seen: string[] = [];
         const record = (e: Event) => seen.push(`${e.type}:${(e as KeyboardEvent).key}`);
-        document.addEventListener('keydown', record);
-        document.addEventListener('keyup', record);
-        document.body.addEventListener('keydown', record);
-        document.body.addEventListener('keyup', record);
+        listen(document, 'keydown', record);
+        listen(document, 'keyup', record);
+        listen(document.body, 'keydown', record);
+        listen(document.body, 'keyup', record);
         const downs = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map((k) => key('keydown', k));
         const ups = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map((k) => key('keyup', k));
         expect(seen).toEqual([]);
@@ -136,7 +149,7 @@ describe('startPicker keyboard traversal', () => {
         (document as any).elementFromPoint = () => null;
         document.body.dispatchEvent(new MouseEvent('pointermove', {bubbles: true}));
         const seen: Event[] = [];
-        document.addEventListener('keydown', (e) => seen.push(e), {once: true});
+        listen(document, 'keydown', (e) => seen.push(e));
         const e = key('keydown', 'ArrowDown');
         expect(e.defaultPrevented).toBe(true);
         expect(seen).toHaveLength(0);
@@ -159,6 +172,30 @@ describe('startPicker keyboard traversal', () => {
         session = null;
     });
 
+    it('the release of the Enter or Escape that stopped the picker does not reach the page', () => {
+        const seen: string[] = [];
+        listen(document, 'keyup', (e) => seen.push((e as KeyboardEvent).key));
+        key('keydown', 'Enter');
+        expect(committed).toHaveLength(1);
+        expect(key('keyup', 'Enter').defaultPrevented).toBe(true);
+        session = startPicker({onCommit: (g) => committed.push(g), onExit: () => exits++});
+        key('keydown', 'Escape');
+        expect(key('keyup', 'Escape').defaultPrevented).toBe(true);
+        session = null;
+        expect(seen).toEqual([]);
+        // The swallow is one-shot: the next release reaches the page.
+        key('keyup', 'Escape');
+        expect(seen).toEqual(['Escape']);
+    });
+
+    it('Enter on an element the page has removed commits nothing', () => {
+        key('keydown', 'ArrowRight');
+        document.getElementById('two')!.remove();
+        key('keydown', 'Enter');
+        expect(committed).toHaveLength(0);
+        expect(document.getElementById(HOST_ID)).not.toBeNull();
+    });
+
     it('a click without pointer movement commits the keyboard-widened selection', () => {
         key('keydown', 'ArrowUp');
         (document as any).elementFromPoint = () => document.getElementById('two');
@@ -179,7 +216,7 @@ describe('startPicker keyboard traversal', () => {
         session!.stop();
         session = null;
         const seen: Event[] = [];
-        document.addEventListener('keydown', (e) => seen.push(e), {once: true});
+        listen(document, 'keydown', (e) => seen.push(e));
         const e = key('keydown', 'ArrowRight');
         expect(e.defaultPrevented).toBe(false);
         expect(seen).toHaveLength(1);
