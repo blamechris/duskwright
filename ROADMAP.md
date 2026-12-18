@@ -41,4 +41,4 @@ export/import (#30) remain.
 **E4** has selector generation with verified uniqueness (#118, [ADR 0010](docs/adr/0010-selector-generation.md))
 and the overlay (#119): `Alt+Shift+D` opens it, a click saves a per-site rule, and the rule reapplies on
 reload — an e2e test in CI proves the round trip. Remaining: keyboard traversal (#32), selector
-degradation on reapply (#34), iframe coordination (#35), and the popup and context-menu entry points (E8).
+degradation on reapply (#34), iframe coordination (#35), and the popup-button and context-menu entry points that ARCHITECTURE.md §4 specifies (UI work).
