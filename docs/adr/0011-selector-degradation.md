@@ -33,6 +33,6 @@ anyway would theme the wrong thing, which this project treats as worse than not 
 - **Known limit:** the DOM is not re-evaluated on later mutations, in either direction. A rule whose
   element appears only after `load` (late client-side rendering) degrades and stays degraded. A rule
   that passed at `load` stays applied if the page later adds more matching elements, so it can then
-  theme elements beyond the one that was picked until the next evaluation (reload or theme message).
+  theme elements beyond the one that was picked until the next evaluation (a reload, a theme message or a picker save).
 - The status is for the top frame only; frames are issue #35.
 - Because the status lives in the content script, it is empty on pages where the theme is off.
