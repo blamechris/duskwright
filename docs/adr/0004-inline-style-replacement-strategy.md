@@ -190,7 +190,8 @@ disappearance is the single best evidence this design works.
   it: `ownership.ts` permits `<head>`, and the harness strips our nodes before serializing. A page
   `<style>` in `<body>` makes it live. Needs a fixture.
 - **Item 13** (`disableConflictingPlugins`) is untouched — a deliberate upstream feature; removing
-  it is a product tradeoff.
+  it is a product tradeoff. *(Update 2026-12-18: the attribute and class removal and its observer
+  were removed under #21; see that issue for the WordPress behaviour change.)*
 - **Seven `<style class="darkreader">` elements** in `createStaticStyleOverrides` stay. They are
   harness-legal and encode cascade precedence as sibling order, but they contradict `CLAUDE.md`'s
   "**a single** injected `<style id="duskwright-theme">`". That contradiction needs its own ADR
