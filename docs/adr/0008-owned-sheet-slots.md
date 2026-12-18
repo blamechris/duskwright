@@ -52,6 +52,7 @@ Slots are ordered by band, then by document order of an optional anchor node:
 | `INVERT` 30, `INLINE` 40, `VARIABLES` 50, `ROOT_VARS` 60 | static styles | B |
 | `SYNC` 70 | one slot per managed page sheet, anchored on its source element | A |
 | `OVERRIDE` 80 | fixes.css, last | B |
+| `MODE` 90 | static / filter / filter+ mode stylesheet; never coexists with the dynamic engine's slots | #116 |
 
 `SLOT_BAND` defines all of them now so that PR B adds callers, not API. The slot API is
 `acquireSlot(root, {band, anchor?, wrapper?})` returning `{builder, reset(), remove()}`.

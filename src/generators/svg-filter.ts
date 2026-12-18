@@ -6,9 +6,9 @@ import {createFilterMatrix, Matrix} from './utils/matrix';
 import type {SiteFixesIndex} from './utils/parse';
 
 export function createSVGFilterStylesheet(config: Theme, url: string, isTopFrame: boolean, fixes: string, index: SiteFixesIndex): string {
-    // The filter is embedded as a data: URL so no <svg> has to be inserted into the page. It
-    // applies in every browser, including Chromium, and is subject to the page's CSP
-    // (img-src must allow data:).
+    // The filter is embedded as a data: URL so no <svg> has to be inserted into the page.
+    // Measured in Chromium: a page CSP without data: in img-src does not block it
+    // (tests/purity/theme-modes.spec.ts, csp-strict.html). Other browsers are unmeasured.
     const filterValue = getEmbeddedSVGFilterValue(getSVGFilterMatrixValue(config));
     const reverseFilterValue = getEmbeddedSVGFilterValue(getSVGReverseFilterMatrixValue());
     const filterRoot = isFirefox ? 'body' : 'html';
@@ -19,7 +19,9 @@ function getEmbeddedSVGFilterValue(matrixValue: string): string {
     const id = 'dark-reader-filter';
     const svg = [
         '<svg xmlns="http://www.w3.org/2000/svg">',
-        `<filter id="${id}" style="color-interpolation-filters: sRGB;">`,
+        // x/y/width/height: the region the removed DOM filter used, for dynamic content
+        // (https://bugs.chromium.org/p/chromium/issues/detail?id=647437).
+        `<filter id="${id}" x="0" y="0" width="99999" height="99999" style="color-interpolation-filters: sRGB;">`,
         `<feColorMatrix type="matrix" values="${matrixValue}" />`,
         '</filter>',
         '</svg>',
