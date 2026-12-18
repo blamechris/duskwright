@@ -3,7 +3,8 @@ import type {OrderedSlot} from '../../../src/purity/slot-order';
 
 // Anchors are plain numbers standing in for document positions: smaller means earlier in the
 // document. The real comparator is `compareDocumentPosition`, which is a browser concern and is
-// covered by the purity specs; what is asserted here is the index arithmetic.
+// covered by the runtime-insert and runtime-move specs in
+// tests/purity/sheet-slots.spec.ts; what is asserted here is the index arithmetic.
 type Slot = OrderedSlot<number> & {name: string};
 const byNumber = (a: number, b: number) => a - b;
 

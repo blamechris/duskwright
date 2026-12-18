@@ -64,7 +64,10 @@ The insertion index into the sheet is taken from the real rule index of the next
 from the slot array position, so the two cannot drift.
 
 When the page moves a source element, its slot's place in document order changed. The
-manager drops the slot and the forced render acquires a new one at the right index.
+manager calls `slot.move()`: it inserts a new grouping rule at the index the element's new
+position calls for, carrying the old rule's `cssText`, then deletes the old rule, so the
+override is never absent while the forced re-render is pending. (If the carried text does not
+re-parse, an empty slot is seated and the re-render fills it.)
 
 The modifier emits only style rules, `@media` and `@layer` groups (`createTarget` in
 `stylesheet-modifier.ts`; `@supports` is flattened, and `@font-face`, `@keyframes`, `@import`
@@ -152,6 +155,17 @@ exercise the real path end to end.
 - ADR 0007 D3 is now pinned by `sheet-order-pin.html`: the override of an earlier sheet beats
   a later declaration the engine refused.
 - `css-collection.ts` reads the sync slots of the document's owned sheet.
-- Static styles still use `<style>` nodes until PR B; until then the override style
-  (`fixes.css`) sits before the adopted sync overrides rather than after them.
+- Interim ordering until PR B: every static style is still a document `<style>` node
+  (`darkreader--override`, `--invert`, `--inline`, `--variables`, `--root-vars`, and the
+  fallback, user-agent and text styles), and adopted sheets sort after all document sheets.
+  So each of them sits BEFORE the adopted sync overrides instead of in the band order above.
+  The one that matters most is the override style (`fixes.css`), which should win and now
+  loses ties to sync overrides; the invert, inline, variables and root-vars styles likewise
+  lose ties they used to win or lose by position. PR B moves them into their bands.
+- Teardown (`removeDynamicTheme`) calls `releaseOwnedSheets()` after every manager has
+  released its slot: the sheet's rules are deleted and `disabled = true`; it stays in the
+  array. The next `acquireSlot` flips `disabled` back and reuses the sheet.
+- The engine and the dark-theme detector treat the owned sheet as ours, not page content:
+  `handleAdoptedStyleSheets` does not feed it to the variables store, the adopted-sheet manager
+  does not theme it, and the detector disables it while measuring the page's own colours.
 - `hostsBreakingOnStylePosition` is untouched and inert for sync styles (ADR 0007 D4).

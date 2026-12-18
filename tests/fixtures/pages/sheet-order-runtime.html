@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Page reorders its own styles at runtime</title>
+<!-- Reference colours, first in the document so nothing below can outrank them. -->
+<style id="refs">
+body{background:#fff;font:16px system-ui;margin:0;padding:24px;color:#111}
+.ref-red{color:rgb(204,0,0)}
+.ref-blue{color:rgb(0,0,204)}
+</style>
+<!-- .ins: one style at load; the page later inserts another BEFORE it. -->
+<style id="existing">.ins{color:rgb(204,0,0)}</style>
+<!-- .mov: red first, blue second, so blue wins until the page moves the blue one ahead of the red. -->
+<style id="mov-red">.mov{color:rgb(204,0,0)}</style>
+<style id="mov-blue">.mov{color:rgb(0,0,204)}</style></head>
+<body>
+<p class="ins">ins: red from the existing style; blue is inserted before it later and must lose</p>
+<p class="mov">mov: blue wins at load; after the page moves its blue style before the red one, red wins</p>
+<p class="ref-red">ref red</p><p class="ref-blue">ref blue</p>
+<script>
+window.insertBeforeExisting = () => {
+    const s = document.createElement('style');
+    s.id = 'inserted';
+    s.textContent = '.ins{color:rgb(0,0,204)}';
+    document.getElementById('existing').before(s);
+};
+window.moveBlueBeforeRed = () => {
+    document.getElementById('mov-red').before(document.getElementById('mov-blue'));
+};
+</script>
+</body>
+</html>

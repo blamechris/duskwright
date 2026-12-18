@@ -1,6 +1,7 @@
 import type {DetectorHint} from '../definitions';
 import {getSRGBLightness, parseColorWithCache} from '../utils/color';
 import {isSystemDarkModeEnabled} from '../utils/media-query';
+import {isOwnedSheet} from '../purity/owned-sheet';
 
 const COLOR_SCHEME_META_SELECTOR = 'meta[name="color-scheme"]';
 
@@ -99,7 +100,7 @@ function runCheck(callback: (hasDarkTheme: boolean) => void) {
     const drSheets = Array.from(document.styleSheets).filter((s) => (s.ownerNode as HTMLElement)?.classList.contains('darkreader'))
         .concat(
             Array.isArray(document.adoptedStyleSheets) ? Array.from(document.adoptedStyleSheets).filter(
-                (s) => (s.cssRules?.[0] as CSSStyleRule)?.selectorText?.startsWith('#__darkreader')
+                (s) => isOwnedSheet(s) || (s.cssRules?.[0] as CSSStyleRule)?.selectorText?.startsWith('#__darkreader')
             ) : [],
         );
     drSheets.forEach((sheet) => sheet.disabled = true);

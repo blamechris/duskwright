@@ -45,6 +45,12 @@ export interface OwnedSlot {
     reset(): CSSBuilder;
     /** The slot's grouping rule, without touching the sheet. */
     readonly builder: CSSBuilder;
+    /**
+     * Re-seat the slot at the index its anchor's current document position calls for, carrying
+     * its rules with it. The old rule is deleted only after the new one is in place, so the
+     * override is never absent from the sheet.
+     */
+    move(): void;
     /** Delete the slot's grouping rule. The slot cannot be reused afterwards. */
     remove(): void;
 }
@@ -56,6 +62,7 @@ interface SlotRecord extends OrderedSlot<Node> {
 interface OwnedSheet {
     sheet: CSSStyleSheet;
     slots: SlotRecord[];
+    ref: WeakRef<OwnedRoot>;
 }
 
 const DEFAULT_WRAPPER = '@media screen';
@@ -94,11 +101,11 @@ export function isOwnedSheet(sheet: CSSStyleSheet): boolean {
 function getOwned(root: OwnedRoot): OwnedSheet {
     let owned = sheetsByRoot.get(root);
     if (!owned) {
-        owned = {sheet: constructSheet(), slots: []};
+        owned = {sheet: constructSheet(), slots: [], ref: new WeakRef(root)};
         sheetsByRoot.set(root, owned);
         ownedSheets.add(owned.sheet);
-        liveRoots.add(new WeakRef(root));
     }
+    liveRoots.add(owned.ref);
     return owned;
 }
 
@@ -133,17 +140,20 @@ export function acquireSlot(root: OwnedRoot, options: SlotOptions): OwnedSlot {
 
     attach(root, owned);
 
-    const position = findSlotInsertIndex(slots, entry, compareDocumentOrder);
     // Insert before the first slot that follows us, or at the end. The target is that slot's
-    // real rule index rather than `position`, so the two cannot drift apart.
-    const next = slots[position];
-    const nextIndex = next ? indexOfRule(sheet, next.rule) : -1;
-    const insertAt = nextIndex >= 0 ? nextIndex : sheet.cssRules.length;
-    sheet.insertRule(`${wrapper} {}`, insertAt);
-    const rule = sheet.cssRules[insertAt] as CSSGroupingRule;
+    // real rule index rather than its position in `slots`, so the two cannot drift apart.
+    function place(text: string, record: Pick<SlotRecord, 'band' | 'anchor'>): {position: number; rule: CSSGroupingRule} {
+        const position = findSlotInsertIndex(slots, record, compareDocumentOrder);
+        const next = slots[position];
+        const nextIndex = next ? indexOfRule(sheet, next.rule) : -1;
+        const insertAt = nextIndex >= 0 ? nextIndex : sheet.cssRules.length;
+        sheet.insertRule(text, insertAt);
+        return {position, rule: sheet.cssRules[insertAt] as CSSGroupingRule};
+    }
 
-    const record: SlotRecord = {...entry, rule};
-    slots.splice(position, 0, record);
+    const placed = place(`${wrapper} {}`, entry);
+    const record: SlotRecord = {...entry, rule: placed.rule};
+    slots.splice(placed.position, 0, record);
 
     return {
         get builder() {
@@ -155,6 +165,28 @@ export function acquireSlot(root: OwnedRoot, options: SlotOptions): OwnedSlot {
                 record.rule.deleteRule(i);
             }
             return record.rule as unknown as CSSBuilder;
+        },
+        move() {
+            const at = slots.indexOf(record);
+            if (at < 0) {
+                return;
+            }
+            attach(root, owned);
+            slots.splice(at, 1);
+            const old = record.rule;
+            let moved: {position: number; rule: CSSGroupingRule};
+            try {
+                moved = place(old.cssText, record);
+            } catch {
+                // The rules did not survive a re-parse; seat an empty slot and let the caller re-render.
+                moved = place(`${wrapper} {}`, record);
+            }
+            const oldAt = indexOfRule(sheet, old);
+            if (oldAt >= 0) {
+                sheet.deleteRule(oldAt);
+            }
+            record.rule = moved.rule;
+            slots.splice(moved.position, 0, record);
         },
         remove() {
             const at = slots.indexOf(record);
@@ -191,6 +223,7 @@ export function releaseOwnedSheets(): void {
         const root = ref.deref();
         const owned = root && sheetsByRoot.get(root);
         if (!owned) {
+            // The root was collected: nothing to clear, and nothing to keep tracking.
             liveRoots.delete(ref);
             return;
         }

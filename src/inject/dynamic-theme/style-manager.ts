@@ -461,9 +461,8 @@ export function manageStyle(element: StyleElement, {update, loadingStart, loadin
 
         logWarn('Restore style', element);
         // The page moved the source element, so the slot's place in document order changed.
-        // Drop it; the forced render below acquires a new one at the right index.
-        slot.remove();
-        slot = null;
+        // Move it, rules and all, so the override is never missing while the re-render is pending.
+        slot.move();
         if (!isOverrideEmpty) {
             forceRenderStyle = true;
             update();
