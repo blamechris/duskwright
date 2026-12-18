@@ -131,7 +131,9 @@ const READ_COMPUTED = `
         const s = getComputedStyle(el);
         return s.backgroundColor + ' / ' + s.color;
     };
-    return {body: probe('body'), html: probe('html')};
+    // htmlFilter is the signal for the filter modes, which recolour by filtering the root
+    // rather than by changing any element's own colours.
+    return {body: probe('body'), html: probe('html'), htmlFilter: getComputedStyle(document.documentElement).filter};
 })()
 `;
 
@@ -158,6 +160,11 @@ export interface PuritySnapshot {
     stylesheets: StylesheetState;
     /** Computed styles of a few probe elements — proof the extension is doing anything. */
     computed: Record<string, string>;
+    /**
+     * Red channel (0-255) of a pixel in the page's top-left corner, as actually painted.
+     * Computed style cannot show whether a CSS `filter: url(...)` resolved; the screenshot can.
+     */
+    cornerRed: number;
     mutations: MutationDesc[];
 }
 
@@ -207,7 +214,7 @@ export async function capture(
     }
 }
 
-async function captureIn(context: BrowserContext, url: string, settleMs: number): Promise<PuritySnapshot> {
+export async function captureIn(context: BrowserContext, url: string, settleMs: number): Promise<PuritySnapshot> {
     const page = await context.newPage();
     await page.addInitScript(RECORDER);
     await page.goto(url, {waitUntil: 'load'});
@@ -221,6 +228,22 @@ async function captureIn(context: BrowserContext, url: string, settleMs: number)
     const computed = await page.evaluate(READ_COMPUTED) as Record<string, string>;
     const html = await page.evaluate(STRIP_OURS) as string;
 
+    const shot = await page.screenshot({clip: {x: 0, y: 0, width: 2, height: 2}});
+    // Decode on a blank page: the fixture's own CSP may forbid the data: image this needs.
+    const decoder = await page.context().newPage();
+    const cornerRed = await decoder.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = 1;
+        canvas.height = 1;
+        const ctx = canvas.getContext('2d')!;
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, 1, 1).data[0];
+    }, shot.toString('base64'));
+
+    await decoder.close();
     await page.close();
-    return {html, stylesheets, computed, mutations};
+    return {html, stylesheets, computed, cornerRed, mutations};
 }

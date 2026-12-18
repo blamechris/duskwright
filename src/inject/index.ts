@@ -10,7 +10,6 @@ import {runDarkThemeDetector, stopDarkThemeDetector} from './detector';
 import {createOrUpdateDynamicTheme, removeDynamicTheme, cleanDynamicThemeCache} from './dynamic-theme';
 import {collectCSS} from './dynamic-theme/css-collection';
 import {createOrUpdateStyle, removeStyle} from './style';
-import {createOrUpdateSVGFilter, removeSVGFilter} from './svg-filter';
 import {logWarn, logInfoCollapsed} from './utils/log';
 
 declare const __DEBUG__: boolean;
@@ -51,7 +50,6 @@ function sendMessage(message: MessageCStoBG | MessageCStoUI): true | undefined {
         // Vivaldi bug workaround. See TabManager for details.
         if (response === 'unsupportedSender' || response?.type === MessageTypeBGtoCS.UNSUPPORTED_SENDER) {
             removeStyle();
-            removeSVGFilter();
             removeDynamicTheme();
             cleanup();
         }
@@ -114,16 +112,14 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
             break;
         }
         case MessageTypeBGtoCS.ADD_SVG_FILTER: {
-            const {css, svgMatrix, svgReverseMatrix, detectDarkTheme, detectorHints} = message.data;
+            const {css, detectDarkTheme, detectorHints} = message.data;
             removeDynamicTheme();
-            createOrUpdateSVGFilter(svgMatrix, svgReverseMatrix);
             createOrUpdateStyle(css, 'filter');
             writeEnabledForHost(true);
             if (detectDarkTheme) {
                 runDarkThemeDetector((hasDarkTheme) => {
                     if (hasDarkTheme) {
                         removeStyle();
-                        removeSVGFilter();
                         onDarkThemeDetected();
                     }
                 }, detectorHints);
@@ -156,7 +152,6 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
         case MessageTypeBGtoCS.UNSUPPORTED_SENDER:
         case MessageTypeBGtoCS.CLEAN_UP:
             removeStyle();
-            removeSVGFilter();
             removeDynamicTheme();
             stopDarkThemeDetector();
             writeEnabledForHost(false);
