@@ -61,6 +61,33 @@ justified exception**, not a general licence for page-world code. Concretely:
 
 This exception must be revisited in E2, not assumed settled.
 
+**Resolved (2026-12-17, issue #25): kept as a narrow exception, with the observed deviations below.**
+
+Evidence, measured in the repo's Playwright Chromium with and without the extension:
+
+- The purity specs for `css-in-js.html` and `adopted-stylesheets.html` are green with the proxy
+  installed. `tests/purity/proxy-observation.spec.ts` asserts the proxy is installed (it installs
+  when the dynamic theme starts, not at document start) so those runs cannot pass vacuously.
+- The proxy writes no DOM node, attribute or stylesheet of the page. The `documentElement.dataset`
+  write is gone (ADR 0001 item 9).
+- It was not strictly observation-only. Measured against the unpatched build, wrappers that
+  re-listed arguments changed what page JS saw: `deleteRule()` with no argument deleted rule 0
+  instead of throwing `TypeError`, `replaceSync()` with no argument cleared the sheet,
+  `insertRule()` threw `SyntaxError` instead of `TypeError`, `define()`/`attachShadow()` with
+  missing arguments threw a different `TypeError`, and `replace()` on a non-constructed sheet plus
+  `define()` with an invalid name each produced an extra `unhandledrejection` (the extension's
+  derived promise had no rejection handler). The wrappers now forward `arguments` unchanged and
+  attach rejection handlers; the spec requires page-visible results identical to a run without the
+  extension.
+- The proxy's `__darkreader__disableConflictingPlugins` listener called the page's
+  `WPDarkMode.deactivate()`, a call into page-owned code. It is removed, along with its dispatch.
+
+Remaining deviations, accepted: `document.styleSheets` and `adoptedStyleSheets` getters return
+wrappers (different object identity, and `styleSheets` omits our own sheets); on baidu.com,
+brilliant.org and www.vy.no, `getElementsByTagName('style')` / `childNodes` filter out our
+elements; the proxy dispatches `__darkreader__*` events on page nodes that page listeners can see.
+None of these mutate page state; all make the extension detectable.
+
 ### C3 — `src/generators/modify-colors.ts` does not exist (§7, low impact)
 
 **Doc says:** keep `src/generators/modify-colors.ts`.

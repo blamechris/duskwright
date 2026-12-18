@@ -15,17 +15,7 @@ export function injectProxy(enableStyleSheetsProxy: boolean, enableCustomElement
         cleaners.push(() => document.removeEventListener(type, listener as EventListener));
     }
 
-    function disableConflictingPlugins() {
-        const disableWPDarkMode = () => {
-            if ((window as any)?.WPDarkMode?.deactivate) {
-                (window as any).WPDarkMode.deactivate();
-            }
-        };
-        disableWPDarkMode();
-    }
-
     documentEventListener('__darkreader__cleanUp', cleanUp);
-    documentEventListener('__darkreader__disableConflictingPlugins', disableConflictingPlugins);
 
     function overrideProperty<T, P extends keyof T>(cls: {prototype: T}, prop: P, overrides: Record<string, OverrideFactory<T, P>>) {
         const proto = cls.prototype;
@@ -83,52 +73,52 @@ export function injectProxy(enableStyleSheetsProxy: boolean, enableCustomElement
     function reportSheetChangeAsync(sheet: CSSStyleSheet, promise: Promise<any>) {
         const {ownerNode} = sheet;
         if (ownerNode && !isDRSheet(sheet) && promise && promise instanceof Promise) {
-            promise.then(() => ownerNode.dispatchEvent(updateSheetEvent));
+            promise.then(() => ownerNode.dispatchEvent(updateSheetEvent), () => {});
         }
         if (adoptedSheetOwners.has(sheet)) {
             if (promise && promise instanceof Promise) {
-                promise.then(() => onAdoptedSheetChange(sheet));
+                promise.then(() => onAdoptedSheetChange(sheet), () => {});
             }
         }
     }
 
-    override(CSSStyleSheet, 'addRule', (native) => function (selector?: string, style?: string, index?: number) {
-        native.call(this, selector, style, index);
+    override(CSSStyleSheet, 'addRule', (native) => function (...args: any[]) {
+        native.apply(this, args);
         reportSheetChange(this);
         // Should always returns -1 https://developer.mozilla.org/en-US/docs/Web/API/CSSStyleSheet/addRule#Return_value.
         return -1;
     });
 
-    override(CSSStyleSheet, 'insertRule', (native) => function (rule: string, index?: number) {
-        const returnValue = native.call(this, rule, index) as number;
+    override(CSSStyleSheet, 'insertRule', (native) => function (...args: any[]) {
+        const returnValue = native.apply(this, args) as number;
         reportSheetChange(this);
         return returnValue;
     });
 
-    override(CSSStyleSheet, 'deleteRule', (native) => function (index: number) {
-        native.call(this, index);
+    override(CSSStyleSheet, 'deleteRule', (native) => function (...args: any[]) {
+        native.apply(this, args);
         reportSheetChange(this);
     });
 
-    override(CSSStyleSheet, 'removeRule', (native) => function (index?: number) {
-        native.call(this, index);
+    override(CSSStyleSheet, 'removeRule', (native) => function (...args: any[]) {
+        native.apply(this, args);
         reportSheetChange(this);
     });
 
-    override(CSSStyleSheet, 'replace', (native) => function (cssText: string) {
-        const returnValue = native.call(this, cssText);
+    override(CSSStyleSheet, 'replace', (native) => function (...args: any[]) {
+        const returnValue = native.apply(this, args);
         reportSheetChangeAsync(this, returnValue);
         return returnValue;
     });
 
-    override(CSSStyleSheet, 'replaceSync', (native) => function (cssText: string) {
-        native.call(this, cssText);
+    override(CSSStyleSheet, 'replaceSync', (native) => function (...args: any[]) {
+        native.apply(this, args);
         reportSheetChange(this);
     });
 
-    override(Element, 'attachShadow', (native) => function (options: any) {
+    override(Element, 'attachShadow', (native) => function (...args: any[]) {
         this.dispatchEvent(shadowDomAttachingEvent);
-        return native.call(this, options);
+        return native.apply(this, args);
     });
 
     // Reference:
@@ -179,15 +169,18 @@ export function injectProxy(enableStyleSheetsProxy: boolean, enableCustomElement
     function resolveCustomElement(tag: string) {
         customElements.whenDefined(tag).then(() => {
             document.dispatchEvent(new CustomEvent('__darkreader__isDefined', {detail: {tag}}));
+        }, () => {
+            // An invalid name makes whenDefined() reject; without a handler that surfaces as an
+            // unhandledrejection the page would not otherwise see (the page's own define() throws).
         });
     }
 
     documentEventListener('__darkreader__addUndefinedResolver', (e: CustomEvent<{tag: string}>) => resolveCustomElement(e.detail.tag));
 
     if (enableCustomElementRegistryProxy) {
-        override(CustomElementRegistry, 'define', (native) => function (name: string, constructor: any, options: any) {
-            resolveCustomElement(name);
-            native.call(this, name, constructor, options);
+        override(CustomElementRegistry, 'define', (native) => function (...args: any[]) {
+            resolveCustomElement(args[0]);
+            native.apply(this, args);
         });
     }
 
