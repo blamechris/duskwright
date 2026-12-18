@@ -206,6 +206,7 @@ function onResume() {
 
 function onDarkThemeDetected() {
     writeEnabledForHost(false);
+    clearUserRules();
     sendMessage({type: MessageTypeCStoBG.DARK_THEME_DETECTED});
 }
 
