@@ -1,0 +1,153 @@
+import {test, expect} from '@playwright/test';
+import type {BrowserContext, Page, Worker} from '@playwright/test';
+
+import {launchContext} from '../purity/harness';
+import {startFixtureServers} from '../fixtures/server.mjs';
+
+const SELECTOR = '.card';
+const ENGINES = ['dynamicTheme', 'staticTheme', 'cssFilter', 'svgFilter'];
+
+let servers: Awaited<ReturnType<typeof startFixtureServers>>;
+let context: BrowserContext;
+let worker: Worker;
+let ui: Page;
+let page: Page;
+let url: string;
+
+test.beforeAll(async () => {
+    servers = await startFixtureServers();
+});
+
+test.afterAll(async () => {
+    await servers?.close();
+});
+
+test.beforeEach(async () => {
+    context = await launchContext(true);
+    worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+    ui = await context.newPage();
+    const origin = `chrome-extension://${new URL(worker.url()).host}`;
+    // Like the mode purity tests, wait for the background's startup barrier through its UI API.
+    await expect.poll(async () => {
+        await ui.goto(`${origin}/ui/popup/index.html`, {waitUntil: 'load'});
+        return ask({type: 'ui-bg-get-data'});
+    }, {timeout: 40000, message: 'background never became ready'}).toMatchObject({data: {settings: expect.any(Object)}});
+    await settings({detectDarkTheme: false});
+    url = `${servers.pagesOrigin}/already-dark.html`;
+    // Declare the fixture's native dark scheme explicitly. Its short body leaves viewport
+    // space outside the dark background, so luminance sampling alone is not deterministic.
+    await context.route(url, async (route) => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace('<head>', '<head><meta name="color-scheme" content="dark">');
+        await route.fulfill({response, body});
+    });
+    await worker.evaluate(async ({prefix, selector}) => {
+        const rule = {
+            version: 1,
+            id: crypto.randomUUID(),
+            scope: {kind: 'prefix', value: prefix},
+            selector,
+            selectorMeta: {confidence: 0.9, strategy: 'class', expectedMatches: 1},
+            treatment: 'invert',
+            enabled: true,
+            createdAt: Date.now(),
+            source: 'user',
+        };
+        await chrome.storage.local.set({[`duskwright.rule.${rule.id}`]: rule});
+    }, {prefix: url, selector: SELECTOR});
+    page = await context.newPage();
+});
+
+test.afterEach(async () => {
+    await context?.close();
+});
+
+type Reply = {data?: {settings?: Record<string, unknown>}; error?: string} | undefined;
+
+async function ask(message: object): Promise<Reply> {
+    return ui.evaluate((m) => chrome.runtime.sendMessage(m).catch((error) => ({error: String(error)})), message)
+        .catch((error) => ({error: String(error)}));
+}
+
+async function settings(data: Record<string, unknown>): Promise<void> {
+    await ask({type: 'ui-bg-change-settings', data});
+    await expect.poll(async () => (await ask({type: 'ui-bg-get-data'}))?.data?.settings).toMatchObject(data);
+}
+
+async function statuses(): Promise<Array<{selector: string; status: string; count: number}>> {
+    return worker.evaluate(async (fixtureUrl) => {
+        const [tab] = await chrome.tabs.query({url: fixtureUrl});
+        return chrome.tabs.sendMessage(tab.id!, {type: 'duskwright-rule-status'}, {frameId: 0});
+    }, url);
+}
+
+async function storedRules(): Promise<object> {
+    return worker.evaluate(async () => Object.fromEntries(
+        Object.entries(await chrome.storage.local.get(null)).filter(([key]) => key.startsWith('duskwright.rule.')),
+    ));
+}
+
+async function filter(): Promise<string> {
+    return page.locator(SELECTOR).evaluate((element) => getComputedStyle(element).filter);
+}
+
+async function ruleCss(): Promise<string[]> {
+    return page.evaluate(() => Array.from(document.adoptedStyleSheets).flatMap(
+        (sheet) => Array.from(sheet.cssRules).map((rule) => rule.cssText),
+    ).filter((text) => text.includes('.card') && text.includes('invert(1)')));
+}
+
+for (const engine of ENGINES) {
+    test(`${engine}: detector withdrawal clears user rules and re-enable restores them without saving`, async () => {
+        await ask({type: 'ui-bg-set-theme', data: {engine}});
+        await expect.poll(async () => (await ask({type: 'ui-bg-get-data'}))?.data?.settings).toMatchObject({theme: {engine}});
+        await page.goto(url, {waitUntil: 'load'});
+        await expect.poll(filter).toContain('invert');
+        await expect.poll(statuses).toEqual([expect.objectContaining({selector: SELECTOR, status: 'applied', count: 1})]);
+        expect(await ruleCss()).not.toEqual([]);
+        const saved = await storedRules();
+
+        // The background normally follows detection with CLEAN_UP, which would hide a missing
+        // teardown in the content-script callback. Hold only that downstream message: the real
+        // detector, engine callbacks and asynchronous storage reads still run in the extension.
+        await worker.evaluate(() => {
+            const state = {held: 0, ruleWrites: 0, hold: true};
+            (globalThis as any).__ruleThemeTest = state;
+            const send = chrome.tabs.sendMessage.bind(chrome.tabs);
+            chrome.tabs.sendMessage = ((tabId: number, message: {type: string}, ...options: unknown[]) => {
+                if (state.hold && message.type === 'bg-cs-clean-up') {
+                    state.held++;
+                    return Promise.resolve();
+                }
+                return (send as any)(tabId, message, ...options);
+            }) as typeof chrome.tabs.sendMessage;
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area === 'local' && Object.keys(changes).some((key) => key.startsWith('duskwright.rule.'))) {
+                    state.ruleWrites++;
+                }
+            });
+        });
+
+        await settings({detectDarkTheme: true});
+        await expect.poll(() => worker.evaluate(() => (globalThis as any).__ruleThemeTest.held)).toBeGreaterThan(0);
+        await expect.poll(statuses).toEqual([]);
+        await expect.poll(filter).toBe('none');
+        expect(await ruleCss()).toEqual([]);
+
+        await worker.evaluate(() => (globalThis as any).__ruleThemeTest.hold = false);
+        await settings({detectDarkTheme: false});
+        await expect.poll(filter).toContain('invert');
+        await expect.poll(statuses).toEqual([expect.objectContaining({selector: SELECTOR, status: 'applied', count: 1})]);
+
+        // Explicit extension disable/re-enable uses the same stored rule, without rewriting it.
+        await settings({enabled: false});
+        await expect.poll(statuses).toEqual([]);
+        await expect.poll(filter).toBe('none');
+        expect(await ruleCss()).toEqual([]);
+        await settings({enabled: true});
+        await expect.poll(filter).toContain('invert');
+        await expect.poll(statuses).toEqual([expect.objectContaining({selector: SELECTOR, status: 'applied', count: 1})]);
+        expect(await storedRules()).toEqual(saved);
+        expect(await worker.evaluate(() => (globalThis as any).__ruleThemeTest.ruleWrites)).toBe(0);
+    });
+}
