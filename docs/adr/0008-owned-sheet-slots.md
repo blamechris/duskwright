@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-17
 - **Refines:** ADR 0007 D2 (rule-index ranges become one grouping rule per style)
-- **Implements:** ADR 0007 for sync styles (PR A of issue #20); static styles follow in PR B
+- **Implements:** ADR 0007 for sync styles (PR A of issue #20) and for static styles and shadow-root statics (PR B)
 - **Relates to:** epic E2, issue #20
 
 ## Context
@@ -74,12 +74,14 @@ The modifier emits only style rules, `@media` and `@layer` groups (`createTarget
 and `@namespace` are never emitted). Nothing the wrapper cannot hold is produced, so there is
 nothing to hoist.
 
-### D-C — Why the base styles are split (applies from PR B)
+### D-C — Why the base styles are split
 
 Upstream put fallback, user-agent and text styles at the start of `<head>`, so every page rule
 beat them. Adopted sheets sort after all document sheets (ADR 0007 M1), so unlayered they would
-beat page rules the engine did not override: for `a{color:inherit}` no override is emitted, and
-our user-agent `a{color:...}` would win.
+beat page rules the engine did not override: for a declaration the engine refuses (a system colour such as
+`mark{color:Mark}`) no override is emitted, and our user-agent `mark{color:...}` would win.
+(`a{color:inherit}` is not such a case: the engine copies it into its sync slot, which sorts
+after the base.)
 
 Layered normal declarations lose to every unlayered page declaration and, being the
 last-declared layer, beat page-layered ones. That is the old behaviour. But `!important` inside
@@ -89,11 +91,31 @@ important declarations are split into an unlayered copy placed before the sync s
 Known residual change, same class as ADR 0007 D3: a base `!important` declaration now beats a
 page's unlayered `!important` declaration that the engine refused to override.
 
-### D-D — fallback.ts and index.ts coordinate through an isolated-world global (PR B)
+Implementation (`src/purity/base-split.ts`, `acquireBaseSlots`): the style text is parsed in a
+scratch constructed sheet and walked through the CSSOM. Each style rule's declarations are
+partitioned by `getPropertyPriority()`; a rule with only one kind is kept verbatim, a mixed rule
+becomes two rules with the same selector. `@media` and `@supports` are recursed into. The
+user-agent style wraps itself in an anonymous `@layer` (`isLayerRuleSupported`), which is
+recursed into too: its normal half stays in that nested layer inside `duskwright-base`, and its
+important half is lifted out of the layer, since `!important` in any layer beats unlayered
+`!important`. The layered half keeps the `media="screen"` the upstream `<style>` carried.
+Shorthands come back from the CSSOM as longhands, which is equivalent, except when a longhand
+reads back empty (a shorthand containing `var()`): that rule is kept whole in the layered half,
+so its `!important` declarations cascade as layered important. `@container` and `@scope` rules
+are also kept whole in the layered half. Pinned by `base-layer-cascade.html`, whose page rules
+have the same specificity as the base rules (`:where()` scoping): page-unlayered `mark{color:Mark}`
+beats the base; page-layered does not leak through; the page's `html{background-color:#f00 !important}`
+paints the sync-modified red, not the base `!important` colour.
 
-Both bundles run in the extension's isolated world and share its `window`. `fallback.ts`
-creates and uses the owned document sheet and its base slots; `index.ts` removes the fallback
-slot when the theme is ready. No `.darkreader--fallback` DOM query is involved.
+### D-D — fallback.ts and index.ts coordinate through an isolated-world global
+
+Both bundles run in the extension's isolated world and share its `window`, but not their module
+state, so the owned sheet for a root is registered on `window.__duskwrightOwnedSheets` and both
+bundles' copies of `owned-sheet.ts` resolve the same sheet. `fallback.ts` acquires its base slots
+in the document sheet and publishes `window.__duskwrightFallback = {remove}`; `index.ts` creates
+its own fallback slots and then calls it, so there is no gap. No `.darkreader--fallback` DOM query
+is involved. The early fallback's rules sit at the start of the sheet (everything is appended in
+arrival order and the fallback arrives first), which is also where its band is.
 
 ## What was measured
 
@@ -155,17 +177,33 @@ exercise the real path end to end.
 - ADR 0007 D3 is now pinned by `sheet-order-pin.html`: the override of an earlier sheet beats
   a later declaration the engine refused.
 - `css-collection.ts` reads the sync slots of the document's owned sheet.
-- Interim ordering until PR B: every static style is still a document `<style>` node
-  (`darkreader--override`, `--invert`, `--inline`, `--variables`, `--root-vars`, and the
-  fallback, user-agent and text styles), and adopted sheets sort after all document sheets.
-  So each of them sits BEFORE the adopted sync overrides instead of in the band order above.
-  The one that matters most is the override style (`fixes.css`), which should win and now
-  loses ties to sync overrides; the invert, inline, variables and root-vars styles likewise
-  lose ties they used to win or lose by position. PR B moves them into their bands.
+- Static styles (fallback, user-agent, text, invert, inline, variables, root-vars, override)
+  and the shadow-root statics (inline, override, invert) are slots in their bands. Statics are
+  written as text through `slot.setText()`, which parses in a scratch sheet and replaces the
+  slot's inner rules, so the grouping rule keeps its index. `fixes.css` is last, as designed.
+  The interim ordering PR A documented (every static `<style>` sorting before the adopted sync
+  overrides) is gone.
+- Removed: `injectStyleAway` and the `.darkreader-style-container` with both observers,
+  `insertStyle`, every static `watchForNodePosition` (`setupNodePositionWatcher`,
+  `stopStylePositionWatchers`), the delayed shadow-root re-creation observer (nothing of ours
+  is in the shadow tree for a page to clear), and the MV2 `createOrUpdateScript` proxy
+  `<script>` path. **Consequence:** builds that are not MV3 no longer inject the stylesheet
+  proxy, because that injection was a `<script>` inserted into the page's `<head>`. Chromium
+  MV3 injects it through the dedicated injector and is unchanged. The release workflow also
+  publishes a Chrome MV2 artifact (`duskwright-chrome.zip`); that artifact is now degraded: with
+  no stylesheet proxy, a page that mutates sheets through `insertRule` or `replaceSync` is not
+  tracked. This is tracked as a separate issue (drop the MV2 artifact or document it).
+- The `hostsBreakingOnStylePosition` list and `getStyleInjectionMode` are still in
+  `injection.ts`, unused (ADR 0007 D4). A follow-up deletes them.
+- The tightened purity harness (`tests/purity/ownership.ts`) treats any childList add or remove
+  of one of our nodes under a page-owned node as a violation. The only exception is
+  `#duskwright-host` on `<html>` (overlay host, E4). The `#duskwright-theme` exemption is gone:
+  nothing creates that element.
+- `collectCSS` (export) reads static slots by label (`getSlotCSS`) instead of querying
+  `.darkreader--*` elements.
 - Teardown (`removeDynamicTheme`) calls `releaseOwnedSheets()` after every manager has
   released its slot: the sheet's rules are deleted and `disabled = true`; it stays in the
   array. The next `acquireSlot` flips `disabled` back and reuses the sheet.
 - The engine and the dark-theme detector treat the owned sheet as ours, not page content:
   `handleAdoptedStyleSheets` does not feed it to the variables store, the adopted-sheet manager
   does not theme it, and the detector disables it while measuring the page's own colours.
-- `hostsBreakingOnStylePosition` is untouched and inert for sync styles (ADR 0007 D4).

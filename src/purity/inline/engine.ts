@@ -18,6 +18,7 @@
 
 import type {AttributeSpec, EmitterStats} from './emitter';
 import {InlineRuleEmitter} from './emitter';
+import type {TextSink} from '../owned-sheet';
 import type {Expander} from './expand';
 import type {SelectorValidator} from './ignore';
 import {ignoresEverything, usableIgnoreSelectors} from './ignore';
@@ -250,7 +251,7 @@ export class InlineStyleEngine {
     private readonly emitter: InlineRuleEmitter;
     private readonly isValidSelector: SelectorValidator;
     /** Every `<style>` carrying our rules: one per document, one per shadow root. Ours, always. */
-    private readonly sheets = new Set<HTMLStyleElement>();
+    private readonly sheets = new Set<TextSink>();
     private ignoreSelectors: readonly string[] = [];
     private ignoreEverything = false;
     private deferred: DeferredCounts = {svgFill: 0, svgInvert: 0, asyncImage: 0};
@@ -305,12 +306,12 @@ export class InlineStyleEngine {
     }
 
     /** A sheet to keep in sync. Ours, always — never a page-owned stylesheet. */
-    attachSheet(style: HTMLStyleElement): void {
+    attachSheet(style: TextSink): void {
         this.sheets.add(style);
         style.textContent = this.emitter.buildCSS();
     }
 
-    detachSheet(style: HTMLStyleElement): void {
+    detachSheet(style: TextSink): void {
         this.sheets.delete(style);
     }
 

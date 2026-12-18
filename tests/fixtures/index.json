@@ -17,6 +17,8 @@
      "note": "An @import chain across two page sheets. Asserts override order after the import resolves."},
     {"file": "sheet-order-runtime.html", "epics": ["E2"],
      "note": "The page inserts a <style> before a managed one, and moves a managed <style>, at runtime. The painted result must follow document order."},
+    {"file": "base-layer-cascade.html", "epics": ["E2"],
+     "note": "Pins ADR 0008 D-C: page a{color:inherit} beats the base link colour; page-unlayered beats base, base beats page-layered; the sync override beats base !important."},
     {"file": "adopted-reassign.html", "epics": ["E2"],
      "note": "The page reassigns document and shadow-root adoptedStyleSheets after theming. Theming must recover on the next change."},
     {"file": "static-plain.html", "purityClass": "static", "epics": ["E2"],

@@ -30,6 +30,7 @@ import {throttle} from '../../utils/throttle';
 import {getDuration} from '../../utils/time';
 import {iterateShadowHosts, createOptimizedTreeObserver} from '../utils/dom';
 import {InlineStyleEngine} from '../../purity/inline/engine';
+import type {TextSink} from '../../purity/owned-sheet';
 import type {InlineEngineStats} from '../../purity/inline/engine';
 import {createProbeExpander} from '../../purity/inline/expand';
 import {createBrowserValidator} from '../../purity/inline/ignore';
@@ -114,7 +115,7 @@ export function getInlineOverrideStyle(): string {
 }
 
 /** Keep one of our `<style>` elements in sync: the document's, or a shadow root's. */
-export function attachInlineStyleSheet(style: HTMLStyleElement): void {
+export function attachInlineStyleSheet(style: TextSink): void {
     inlineEngine().attachSheet(style);
 }
 

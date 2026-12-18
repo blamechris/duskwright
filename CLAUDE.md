@@ -44,8 +44,8 @@ cannot see or serialize. That is the whole pitch.
 
 - Appending **our own** `CSSStyleSheet` to `document.adoptedStyleSheets` — append only, never
   reassign the array (see ADR 0002 C5)
-- A single injected `<style id="duskwright-theme">` in `<head>` as a fallback where CSSOM is
-  unavailable
+- Our own adopted constructed sheets are the mechanism for every style we write; no `<style>`
+  element is injected into the page (the former `#duskwright-theme` fallback no longer exists)
 - Elements we create ourselves, always inside a shadow root we own, always removed on teardown
 
 ### The trap

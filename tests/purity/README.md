@@ -55,15 +55,23 @@ which is precisely how a real violation gets waved through. Isolation costs abou
 buys the only property that matters here: the same input always gives the same answer. Two
 consecutive runs now produce byte-identical results.
 
-## Ownership is decided by node, never by name
+## Ownership is decided by node, not by attribute name
 
 The tempting filter is "ignore anything called `darkreader`". That is precisely backwards:
 `data-darkreader-inline-color` on a page's `<td>` is not our property on our element, it is **our
 name on their element** — the most common violation in the audit. A name-based filter would hide
 all of it.
 
-So: a node is ours only if the extension created it. Everything else — including `<html>`, `<head>`,
+So: the harness recognises our nodes by the marker class (`darkreader`, `duskwright`) or the id
+`duskwright-host` on a node itself, and fails closed: anything it does not recognise is treated as
+the page's. An attribute written onto a page node is a violation whatever it
+is called. Everything else — including `<html>`, `<head>`,
 and `<body>` — is the page's. See `ownership.ts`.
+
+Ownership decides who a node belongs to; it does not make inserting it harmless. Since ADR 0008 the
+extension inserts no node into the page's tree except the overlay host (`#duskwright-host` on
+`<html>`), so `isViolation` flags every childList add or remove under a page-owned node, ours or not,
+with that one exception.
 
 ## Why there's a control run
 
@@ -95,9 +103,11 @@ right message.
 
 ## Current state
 
-34 passing, 61 skipped, in ~4.3 minutes. Most skips are the byte-identical assertions on fixtures that still have
-known violations: their serialized HTML cannot match until E2 lands, and pretending otherwise would
-be dishonest. They un-skip automatically as baseline entries are removed.
+119 passing, 38 skipped, 0 failing, in ~11 minutes, with an empty baseline (`known-violations.json` is
+`"fixtures": {}`). The skips are conditional in `purity.spec.ts`: a fixture that holds no reference to
+`document.adoptedStyleSheets` skips the "reference live" assertion, a `nondeterministic` fixture skips
+the byte-identical one, and a baseline entry would skip it too. The baseline is empty, so none is
+skipped for a known violation.
 
 Two tests exist purely to stop the harness being vacuous:
 
@@ -129,11 +139,11 @@ assertion for it exists, it belongs here.
 
 Recorded rather than hidden:
 
-- **Multiple owned `<style>` elements in `<head>` are currently permitted.** §2 allows *one*
-  fallback `<style>`; upstream inserts a sync-style sibling per page stylesheet (ADR 0001 item 12).
-  The harness allows all of them because they are provably ours. Tightening this to exactly one is
-  an E2 rewrite-time decision — the rewrite moves to constructed stylesheets, which removes the
-  question rather than answering it.
+- **Our nodes under `<head>`/`<html>` are no longer permitted.** They were: the harness allowed
+  any node of ours there because it was provably ours. ADR 0008 moved every style into an owned
+  constructed sheet, so a childList add/remove of our node under any page-owned node is now a
+  violation. The one exception is `#duskwright-host` on `<html>` (the overlay host, E4). A
+  regression that inserts a `<style>` into the page again fails here.
 - **The `nondeterministic` escape hatch exists but nothing uses it.** `spa-inline-styles.html`
   originally ticked forever, which made *which* violations landed depend on where the timer was when
   the harness stopped watching — it passed locally and failed in CI with a different set. It now
