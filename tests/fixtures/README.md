@@ -77,8 +77,10 @@ rather than oversights:
 - **Cause 9** (`chrome://`, the Web Store) cannot be a fixture — the extension is not permitted to
   run there. E7's restricted-page detection covers it instead.
 - **No real Google Sheets or Figma document.** The canvas fixtures approximate the rendering model.
-  The Sheets enable→disable round-trip in `ARCHITECTURE.md` §9 needs the real application and is
-  tracked on its own E2 issue.
+  The Sheets enable→disable round-trip in `ARCHITECTURE.md` §9 runs against `sheets-model.html`, a
+  fixture that serializes its rendered cells back into a JS document model the way Sheets does
+  (`tests/purity/sheets-roundtrip.spec.ts`). It proves the extension never writes into that model;
+  it does not prove anything about the real application's renderer.
 
 ## Adding a fixture
 
