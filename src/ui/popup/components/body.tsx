@@ -5,6 +5,7 @@ import {withState, useState} from 'malevic/state';
 
 import type {ExtensionData, ExtensionActions, News as NewsObject} from '../../../definitions';
 import {DONATE_URL, HOMEPAGE_URL, MOBILE_URL, getHelpURL} from '../../../utils/links';
+import {RuleNotice} from '../../../picker/rule-notice';
 import {getLocalMessage} from '../../../utils/locales';
 import {isMobile} from '../../../utils/platform';
 import {getDuration} from '../../../utils/time';
@@ -229,6 +230,8 @@ function Body(props: BodyProps & {fonts: string[]} & {installation: {date: numbe
                 onMoreSiteSettingsClick={toggleMoreSiteSettings}
                 onMoreToggleSettingsClick={toggleMoreToggleSettings}
             />
+
+            <RuleNotice tab={props.data.activeTab} />
 
             <TabPanel
                 activeTab={state.activeTab}

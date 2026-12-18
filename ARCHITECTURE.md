@@ -81,8 +81,8 @@ and emit a rule into our own sheet. Selector generation preference order:
 4. `:nth-child` structural path anchored at the nearest stable ancestor found by 1–3
 
 Every stored selector carries a **confidence score** and a **match-count expectation**. On reapply, if
-the selector matches zero elements or wildly more than expected, we degrade to no-op and surface a
-"this rule no longer matches" notice rather than theming the wrong thing.
+the selector matches zero elements or more than expected (no tolerance band; ADR 0011), we degrade to
+no-op and surface a "this rule no longer matches" notice in the popup rather than theming the wrong thing.
 
 ### Enforcement: the purity harness
 

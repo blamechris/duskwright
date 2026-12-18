@@ -1,6 +1,7 @@
 import {m} from 'malevic';
 
 import type {ViewProps} from '../../../definitions';
+import {RuleNotice} from '../../../picker/rule-notice';
 import {NavButton} from '../../controls';
 
 import AppSwitch from './app-switch';
@@ -34,6 +35,7 @@ type MainPageProps = ViewProps & {
 export default function MainPage(props: MainPageProps) {
     return (
         <Array>
+            <RuleNotice tab={props.data.activeTab} />
             <section class="m-section">
                 <SwitchGroup {...props} />
             </section>
