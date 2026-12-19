@@ -78,7 +78,7 @@ async function statuses(): Promise<Array<{selector: string; status: string; coun
     return worker.evaluate(async (fixtureUrl) => {
         const [tab] = await chrome.tabs.query({url: fixtureUrl});
         return chrome.tabs.sendMessage(tab.id!, {type: 'duskwright-rule-status'}, {frameId: 0});
-    }, url);
+    }, page.url());
 }
 
 async function storedRules(): Promise<object> {
@@ -97,6 +97,11 @@ async function ruleCss(): Promise<string[]> {
     ).filter((text) => text.includes('.card') && text.includes('invert(1)')));
 }
 
+async function fixtureTabId(): Promise<number> {
+    const [tab] = await worker.evaluate((fixtureUrl) => chrome.tabs.query({url: fixtureUrl}), page.url());
+    return tab.id!;
+}
+
 for (const engine of ENGINES) {
     test(`${engine}: detector withdrawal clears user rules and re-enable restores them without saving`, async () => {
         await ask({type: 'ui-bg-set-theme', data: {engine}});
@@ -111,7 +116,7 @@ for (const engine of ENGINES) {
         // teardown in the content-script callback. Hold only that downstream message: the real
         // detector, engine callbacks and asynchronous storage reads still run in the extension.
         await worker.evaluate(() => {
-            const state = {held: 0, ruleWrites: 0, hold: true};
+            const state = {held: 0, hold: true};
             (globalThis as any).__ruleThemeTest = state;
             const send = chrome.tabs.sendMessage.bind(chrome.tabs);
             chrome.tabs.sendMessage = ((tabId: number, message: {type: string}, ...options: unknown[]) => {
@@ -121,12 +126,23 @@ for (const engine of ENGINES) {
                 }
                 return (send as any)(tabId, message, ...options);
             }) as typeof chrome.tabs.sendMessage;
-            chrome.storage.onChanged.addListener((changes, area) => {
-                if (area === 'local' && Object.keys(changes).some((key) => key.startsWith('duskwright.rule.'))) {
-                    state.ruleWrites++;
-                }
-            });
         });
+        // A same-value write emits no change event. Spy directly in the content script's world.
+        const tabId = await fixtureTabId();
+        await worker.evaluate((id) => chrome.scripting.executeScript({
+            target: {tabId: id},
+            func: () => {
+                (globalThis as any).__ruleWrites = 0;
+                const local = chrome.storage.local;
+                const set = local.set.bind(local);
+                local.set = ((items: Record<string, unknown>, ...args: unknown[]) => {
+                    if (Object.keys(items).some((key) => key.startsWith('duskwright.rule.'))) {
+                        (globalThis as any).__ruleWrites++;
+                    }
+                    return (set as any)(items, ...args);
+                }) as typeof local.set;
+            },
+        }), tabId);
 
         await settings({detectDarkTheme: true});
         await expect.poll(() => worker.evaluate(() => (globalThis as any).__ruleThemeTest.held)).toBeGreaterThan(0);
@@ -148,6 +164,104 @@ for (const engine of ENGINES) {
         await expect.poll(filter).toContain('invert');
         await expect.poll(statuses).toEqual([expect.objectContaining({selector: SELECTOR, status: 'applied', count: 1})]);
         expect(await storedRules()).toEqual(saved);
-        expect(await worker.evaluate(() => (globalThis as any).__ruleThemeTest.ruleWrites)).toBe(0);
+        const [writes] = await worker.evaluate((id) => chrome.scripting.executeScript({
+            target: {tabId: id},
+            func: () => (globalThis as any).__ruleWrites,
+        }), tabId);
+        expect(writes.result).toBe(0);
     });
 }
+
+test('a replacement theme cancels the previous pending detector', async () => {
+    // Capture a real theme message so both replacements address this script instance.
+    await worker.evaluate(() => {
+        const send = chrome.tabs.sendMessage.bind(chrome.tabs);
+        chrome.tabs.sendMessage = ((id: number, message: {type: string}, ...args: unknown[]) => {
+            if (message.type === 'bg-cs-add-dynamic-theme') {
+                (globalThis as any).__themeMessage = message;
+            }
+            return (send as any)(id, message, ...args);
+        }) as typeof chrome.tabs.sendMessage;
+    });
+    await page.goto(url);
+    await expect.poll(filter).toContain('invert');
+    await worker.evaluate(async (id) => {
+        const message = (globalThis as any).__themeMessage;
+        const detectorHints = [{target: 'body', match: ['.now-dark']}];
+        for (const detectDarkTheme of [true, false]) {
+            await chrome.tabs.sendMessage(id, {...message, data: {...message.data, detectDarkTheme, detectorHints}}, {frameId: 0});
+        }
+    }, await fixtureTabId());
+    await page.evaluate(() => document.body.classList.add('now-dark'));
+    // The pending observer would synchronously remove the theme before the next task.
+    expect(await page.evaluate(() => sessionStorage.getItem('__darkreader__wasEnabledForHost'))).toBe('true');
+    await expect.poll(filter).toContain('invert');
+    expect(await statuses()).toHaveLength(1);
+});
+
+test('static mode respects a manually enabled dark site', async () => {
+    await ask({type: 'ui-bg-set-theme', data: {engine: 'staticTheme'}});
+    await settings({enabledFor: [new URL(url).host], detectDarkTheme: true});
+    await page.goto(url);
+    await expect.poll(filter).toContain('invert');
+    expect(await statuses()).toHaveLength(1);
+});
+
+test('same-document navigation drops and restores the scoped rule', async () => {
+    await page.goto(url);
+    await expect.poll(filter).toContain('invert');
+    await page.evaluate(() => history.pushState(null, '', '/settings'));
+    await expect.poll(filter).toBe('none');
+    expect(await statuses()).toEqual([]);
+    await page.evaluate((original) => history.replaceState(null, '', original), url);
+    await expect.poll(filter).toContain('invert');
+    expect(await statuses()).toHaveLength(1);
+});
+
+test('disabling, restoring and deleting a rule from another tab refreshes the page', async () => {
+    await page.goto(url);
+    await expect.poll(filter).toContain('invert');
+    const [[key, rule]] = Object.entries(await storedRules());
+    await ui.evaluate((items) => chrome.storage.local.set(items), {[key]: {...rule, enabled: false}});
+    await expect.poll(filter).toBe('none');
+    expect(await statuses()).toEqual([]);
+    await ui.evaluate((items) => chrome.storage.local.set(items), {[key]: rule});
+    await expect.poll(filter).toContain('invert');
+    await ui.evaluate((id) => chrome.storage.local.remove(id), key);
+    await expect.poll(filter).toBe('none');
+    expect(await statuses()).toEqual([]);
+});
+
+test('context invalidation clears rule CSS and statuses', async () => {
+    await page.goto(url);
+    await expect.poll(filter).toContain('invert');
+    await worker.evaluate((id) => chrome.scripting.executeScript({
+        target: {tabId: id},
+        func: () => {
+            chrome.runtime.sendMessage = () => {
+                throw new Error('Extension context invalidated.');
+            };
+            window.dispatchEvent(new Event('freeze'));
+        },
+    }), await fixtureTabId());
+    expect(await statuses()).toEqual([]);
+    expect(await ruleCss()).toEqual([]);
+    expect(await filter()).toBe('none');
+});
+
+test('a late dynamic theme lock clears statuses and prevents reapplication', async () => {
+    await page.goto(url);
+    await expect.poll(filter).toContain('invert');
+    await page.evaluate(() => {
+        const lock = document.createElement('meta');
+        lock.name = 'darkreader-lock';
+        document.head.append(lock);
+    });
+    await expect.poll(filter).toBe('none');
+    expect(await statuses()).toEqual([]);
+    await settings({enabled: false});
+    await settings({enabled: true});
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__darkreader__wasEnabledForHost'))).toBe('false');
+    expect(await statuses()).toEqual([]);
+    expect(await ruleCss()).toEqual([]);
+});
