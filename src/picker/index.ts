@@ -3,7 +3,7 @@
 
 import {saveRule} from '../rules/storage';
 
-import {applyUserRules, getRuleStatuses} from './apply';
+import {getRuleStatuses} from './apply';
 import {startPicker} from './overlay';
 import type {PickerSession} from './overlay';
 import {PICKER_TOGGLE_MESSAGE, RULE_STATUS_MESSAGE} from './message';
@@ -24,7 +24,7 @@ export function togglePicker(): void {
         onCommit(generated) {
             const rule = buildPickedRule(generated, location.href, crypto.randomUUID(), Date.now());
             if (rule) {
-                saveRule(rule).then(applyUserRules).catch(() => {});
+                saveRule(rule).catch(() => {});
             }
         },
     });

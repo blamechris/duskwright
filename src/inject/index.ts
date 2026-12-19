@@ -33,6 +33,7 @@ const scriptId = generateUID();
 
 function cleanup() {
     unloaded = true;
+    clearUserRules();
     removeEventListener('pagehide', onPageHide);
     removeEventListener('freeze', onFreeze);
     removeEventListener('resume', onResume);
@@ -92,7 +93,7 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
         return;
     }
 
-    if ((message as MessageBGtoCS).scriptId !== scriptId && message.type !== MessageTypeUItoCS.EXPORT_CSS) {
+    if (unloaded || ((message as MessageBGtoCS).scriptId !== scriptId && message.type !== MessageTypeUItoCS.EXPORT_CSS)) {
         return;
     }
 
@@ -101,6 +102,7 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
         case MessageTypeBGtoCS.ADD_CSS_FILTER:
         case MessageTypeBGtoCS.ADD_STATIC_THEME: {
             const {css, detectDarkTheme, detectorHints} = message.data;
+            stopDarkThemeDetector();
             removeDynamicTheme();
             createOrUpdateStyle(css, message.type === MessageTypeBGtoCS.ADD_STATIC_THEME ? 'static' : 'filter');
             writeEnabledForHost(true);
@@ -117,6 +119,7 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
         }
         case MessageTypeBGtoCS.ADD_SVG_FILTER: {
             const {css, detectDarkTheme, detectorHints} = message.data;
+            stopDarkThemeDetector();
             removeDynamicTheme();
             createOrUpdateStyle(css, 'filter');
             writeEnabledForHost(true);
@@ -133,18 +136,25 @@ function onMessage(message: MessageBGtoCS | MessageUItoCS | DebugMessageBGtoCS) 
         }
         case MessageTypeBGtoCS.ADD_DYNAMIC_THEME: {
             const {theme, fixes, isIFrame, detectDarkTheme, detectorHints} = message.data;
+            stopDarkThemeDetector();
             removeStyle();
-            createOrUpdateDynamicTheme(theme, fixes, isIFrame);
-            writeEnabledForHost(true);
-            onThemeApplied();
-            if (detectDarkTheme) {
-                runDarkThemeDetector((hasDarkTheme) => {
-                    if (hasDarkTheme) {
-                        removeDynamicTheme();
-                        onDarkThemeDetected();
-                    }
-                }, detectorHints);
-            }
+            createOrUpdateDynamicTheme(theme, fixes, isIFrame, (active) => {
+                writeEnabledForHost(active);
+                if (!active) {
+                    stopDarkThemeDetector();
+                    clearUserRules();
+                    return;
+                }
+                onThemeApplied();
+                if (detectDarkTheme) {
+                    runDarkThemeDetector((hasDarkTheme) => {
+                        if (hasDarkTheme) {
+                            removeDynamicTheme();
+                            onDarkThemeDetected();
+                        }
+                    }, detectorHints);
+                }
+            });
             if (__TEST__) {
                 darkReaderDynamicThemeStateForTesting = 'ready';
                 sendMessageForTesting('darkreader-dynamic-theme-ready');

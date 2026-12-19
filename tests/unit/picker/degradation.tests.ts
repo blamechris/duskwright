@@ -7,6 +7,15 @@ import type {Rule} from '../../../src/rules/schema';
 
 const mockInserted: string[] = [];
 const mockAcquire = jest.fn();
+const mockRemove = jest.fn();
+const mockReadRules = jest.fn<Promise<Rule[]>, [string]>();
+const navigation = new EventTarget();
+type StorageListener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
+const storageListeners = new Set<StorageListener>();
+const storageChanges = {
+    addListener: jest.fn((listener: StorageListener) => storageListeners.add(listener)),
+    removeListener: jest.fn((listener: StorageListener) => storageListeners.delete(listener)),
+};
 let mockRules: Rule[] = [];
 
 jest.mock('../../../src/purity/owned-sheet', () => ({
@@ -14,7 +23,8 @@ jest.mock('../../../src/purity/owned-sheet', () => ({
     acquireSlot: (...args: unknown[]) => mockAcquire(...args),
 }));
 jest.mock('../../../src/rules/storage', () => ({
-    getRulesForUrl: async () => mockRules,
+    RULE_KEY_PREFIX: 'duskwright.rule.',
+    getRulesForUrl: (url: string) => mockReadRules(url),
 }));
 
 function rule(id: string, selector: string, expectedMatches = 1): Rule {
@@ -32,6 +42,8 @@ function rule(id: string, selector: string, expectedMatches = 1): Rule {
 }
 
 beforeAll(() => {
+    Object.defineProperty(window, 'navigation', {configurable: true, value: navigation});
+    Object.defineProperty(globalThis, 'chrome', {configurable: true, value: {storage: {onChanged: storageChanges}}});
     // jsdom has no constructable stylesheets; this stands in for the one parse `isPlainSelector` does.
     (globalThis as any).CSSStyleSheet = class {
         cssRules: any[] = [];
@@ -49,10 +61,17 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+    history.replaceState(null, '', '/');
+    mockReadRules.mockReset();
+    mockReadRules.mockImplementation(async () => mockRules);
+    mockRemove.mockReset();
+    mockRemove.mockImplementation(() => {
+        mockInserted.length = 0;
+    });
     mockInserted.length = 0;
     mockAcquire.mockReset();
     mockAcquire.mockImplementation(() => ({
-        remove: jest.fn(),
+        remove: mockRemove,
         reset: () => {
             mockInserted.length = 0;
             return {
@@ -64,7 +83,12 @@ beforeEach(() => {
         },
     }));
     document.body.innerHTML = '<div id="a"></div><p class="two"></p><p class="two"></p>';
+});
+
+afterEach(() => {
     clearUserRules();
+    storageChanges.addListener.mockClear();
+    storageChanges.removeListener.mockClear();
 });
 
 describe('classifyMatches', () => {
@@ -145,5 +169,134 @@ describe('applying rules', () => {
         expect(getRuleStatuses()).toEqual([]);
         window.dispatchEvent(new Event('load'));
         expect(getRuleStatuses()).toEqual([]);
+    });
+
+    it('refreshes the current URL on push, replace, back and forward navigation', async () => {
+        const rulesByPath: Record<string, Rule[]> = {
+            '/': [rule('home', '#a')],
+            '/pushed': [rule('pushed', '#a')],
+            '/replaced': [rule('replaced', '#a')],
+        };
+        mockReadRules.mockImplementation(async (url) => rulesByPath[new URL(url).pathname]);
+        onThemeApplied();
+        await Promise.resolve();
+        expect(getRuleStatuses().map(({id}) => id)).toEqual(['home']);
+
+        history.pushState(null, '', '/pushed');
+        navigation.dispatchEvent(new Event('currententrychange'));
+        expect(mockInserted).toHaveLength(0);
+        await Promise.resolve();
+        expect(getRuleStatuses().map(({id}) => id)).toEqual(['pushed']);
+
+        history.replaceState(null, '', '/replaced');
+        navigation.dispatchEvent(new Event('currententrychange'));
+        await Promise.resolve();
+        expect(getRuleStatuses().map(({id}) => id)).toEqual(['replaced']);
+
+        async function traverse(delta: number): Promise<void> {
+            await new Promise<void>((resolve) => {
+                window.addEventListener('popstate', () => {
+                    navigation.dispatchEvent(new Event('currententrychange'));
+                    resolve();
+                }, {once: true});
+                history.go(delta);
+            });
+        }
+        await traverse(-1);
+        expect(getRuleStatuses().map(({id}) => id)).toEqual(['home']);
+        await traverse(1);
+        expect(getRuleStatuses().map(({id}) => id)).toEqual(['replaced']);
+    });
+
+    it('refreshes for changes to local rule keys and ignores unrelated storage writes', async () => {
+        mockRules = [rule('saved', '#a')];
+        onThemeApplied();
+        await Promise.resolve();
+
+        const emit = (key: string, area: string) => {
+            storageListeners.forEach((listener) => listener({[key]: {}}, area));
+        };
+        mockRules = [];
+        emit('unrelated', 'local');
+        emit('duskwright.rule.saved', 'sync');
+        await Promise.resolve();
+        expect(mockReadRules).toHaveBeenCalledTimes(1);
+        expect(mockInserted).toHaveLength(1);
+
+        emit('duskwright.rule.saved', 'local');
+        await Promise.resolve();
+        expect(mockReadRules).toHaveBeenCalledTimes(2);
+        expect(getRuleStatuses()).toEqual([]);
+        expect(mockInserted).toHaveLength(0);
+    });
+
+    it.each([false, true])('ignores a stale read after a newer apply (theme restarted: %s)', async (restart) => {
+        let resolveStale!: (rules: Rule[]) => void;
+        onThemeApplied();
+        mockReadRules.mockReturnValueOnce(new Promise((resolve) => {
+            resolveStale = resolve;
+        }));
+        const stale = applyUserRules();
+        if (restart) {
+            clearUserRules();
+            onThemeApplied();
+        }
+        mockRules = [rule('latest', '#a')];
+        await applyUserRules();
+        resolveStale([rule('stale', '#missing')]);
+        await stale;
+        expect(getRuleStatuses().map(({id}) => id)).toEqual(['latest']);
+        expect(mockInserted).toHaveLength(1);
+    });
+
+    it('removes listeners and disregards a pending refresh when the theme is cleared', async () => {
+        onThemeApplied();
+        onThemeApplied();
+        await Promise.resolve();
+        expect(storageListeners.size).toBe(1);
+        expect(storageChanges.addListener).toHaveBeenCalledTimes(1);
+
+        let resolvePending!: (rules: Rule[]) => void;
+        mockReadRules.mockReturnValueOnce(new Promise((resolve) => {
+            resolvePending = resolve;
+        }));
+        const pending = applyUserRules();
+        clearUserRules();
+        resolvePending([rule('pending', '#a')]);
+        await pending;
+        expect(storageListeners.size).toBe(0);
+        const readCount = mockReadRules.mock.calls.length;
+        navigation.dispatchEvent(new Event('currententrychange'));
+        await applyUserRules();
+        expect(mockReadRules).toHaveBeenCalledTimes(readCount);
+        expect(getRuleStatuses()).toEqual([]);
+        expect(mockInserted).toHaveLength(0);
+    });
+
+    it('clears its slot if the extension context is invalidated during listener removal', async () => {
+        mockRules = [rule('saved', '#a')];
+        onThemeApplied();
+        await Promise.resolve();
+        storageChanges.removeListener.mockImplementationOnce((listener) => {
+            storageListeners.delete(listener);
+            throw new Error('Extension context invalidated.');
+        });
+        clearUserRules();
+        expect(storageChanges.removeListener).toHaveBeenCalledTimes(1);
+        expect(getRuleStatuses()).toEqual([]);
+        expect(mockInserted).toHaveLength(0);
+    });
+
+    it('tears down when the current read discovers an invalidated extension context', async () => {
+        mockRules = [rule('saved', '#a')];
+        onThemeApplied();
+        await Promise.resolve();
+        expect(mockInserted).toHaveLength(1);
+
+        mockReadRules.mockRejectedValueOnce(new Error('Extension context invalidated.'));
+        await applyUserRules();
+        expect(getRuleStatuses()).toEqual([]);
+        expect(mockInserted).toHaveLength(0);
+        expect(storageListeners.size).toBe(0);
     });
 });
