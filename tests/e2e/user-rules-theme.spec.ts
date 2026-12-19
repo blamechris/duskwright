@@ -75,10 +75,7 @@ async function settings(data: Record<string, unknown>): Promise<void> {
 }
 
 async function statuses(): Promise<Array<{selector: string; status: string; count: number}>> {
-    return worker.evaluate(async (fixtureUrl) => {
-        const [tab] = await chrome.tabs.query({url: fixtureUrl});
-        return chrome.tabs.sendMessage(tab.id!, {type: 'duskwright-rule-status'}, {frameId: 0});
-    }, page.url());
+    return worker.evaluate((id) => chrome.tabs.sendMessage(id, {type: 'duskwright-rule-status'}, {frameId: 0}), await fixtureTabId());
 }
 
 async function storedRules(): Promise<object> {
@@ -201,6 +198,7 @@ test('a replacement theme cancels the previous pending detector', async () => {
 
 test('static mode respects a manually enabled dark site', async () => {
     await ask({type: 'ui-bg-set-theme', data: {engine: 'staticTheme'}});
+    await expect.poll(async () => (await ask({type: 'ui-bg-get-data'}))?.data?.settings).toMatchObject({theme: {engine: 'staticTheme'}});
     await settings({enabledFor: [new URL(url).host], detectDarkTheme: true});
     await page.goto(url);
     await expect.poll(filter).toContain('invert');
@@ -259,9 +257,12 @@ test('a late dynamic theme lock clears statuses and prevents reapplication', asy
     });
     await expect.poll(filter).toBe('none');
     expect(await statuses()).toEqual([]);
-    await settings({enabled: false});
-    await settings({enabled: true});
+    // Switch through a working static theme to prove the locked dynamic request was handled.
+    await ask({type: 'ui-bg-set-theme', data: {engine: 'staticTheme'}});
+    await expect.poll(filter).toContain('invert');
+    await ask({type: 'ui-bg-set-theme', data: {engine: 'dynamicTheme'}});
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__darkreader__wasEnabledForHost'))).toBe('false');
+    expect(await filter()).toBe('none');
     expect(await statuses()).toEqual([]);
     expect(await ruleCss()).toEqual([]);
 });

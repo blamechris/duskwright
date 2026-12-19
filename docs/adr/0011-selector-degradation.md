@@ -23,6 +23,9 @@ anyway would theme the wrong thing, which this project treats as worse than not 
    `USER_RULES` slot from scratch with exactly the passing rules. `isPlainSelector` still runs first.
 4. **Timing.** Evaluation waits until `document.readyState !== 'loading'` (`DOMContentLoaded`
    otherwise) and runs again on `load`, so an element not yet parsed is not reported missing.
+   While the theme is active, same-document navigation and local rule changes also trigger a fresh
+   evaluation. A URL change immediately withdraws the previous route’s rules. Only the latest read
+   for the current URL may apply, and teardown invalidates pending reads.
 5. **Status and notice.** Each frame's content script keeps its last evaluation's per-rule status
    (`applied | no-match | over-match | invalid`, with the count) and returns it for the
    `duskwright-rule-status` message. The popup asks only the active tab's top frame and, when any rule is
@@ -33,6 +36,6 @@ anyway would theme the wrong thing, which this project treats as worse than not 
 - **Known limit:** the DOM is not re-evaluated on later mutations, in either direction. A rule whose
   element appears only after `load` (late client-side rendering) degrades and stays degraded. A rule
   that passed at `load` stays applied if the page later adds more matching elements, so it can then
-  theme elements beyond the one that was picked until the next evaluation (a reload, a theme message or a picker save).
+  theme elements beyond the one that was picked until the next evaluation (navigation, a theme message or a rule change).
 - The status is for the top frame only; frames are issue #35.
 - Because the status lives in the content script, it is empty on pages where the theme is off.

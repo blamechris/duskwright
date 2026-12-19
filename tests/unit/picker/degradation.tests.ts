@@ -10,10 +10,11 @@ const mockAcquire = jest.fn();
 const mockRemove = jest.fn();
 const mockReadRules = jest.fn<Promise<Rule[]>, [string]>();
 const navigation = new EventTarget();
-const storageListeners = new Set<(changes: Record<string, chrome.storage.StorageChange>, area: string) => void>();
+type StorageListener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
+const storageListeners = new Set<StorageListener>();
 const storageChanges = {
-    addListener: jest.fn((listener) => storageListeners.add(listener)),
-    removeListener: jest.fn((listener) => storageListeners.delete(listener)),
+    addListener: jest.fn((listener: StorageListener) => storageListeners.add(listener)),
+    removeListener: jest.fn((listener: StorageListener) => storageListeners.delete(listener)),
 };
 let mockRules: Rule[] = [];
 
@@ -169,6 +170,7 @@ describe('applying rules', () => {
         window.dispatchEvent(new Event('load'));
         expect(getRuleStatuses()).toEqual([]);
     });
+
     it('refreshes the current URL on push, replace, back and forward navigation', async () => {
         const rulesByPath: Record<string, Rule[]> = {
             '/': [rule('home', '#a')],
@@ -182,6 +184,7 @@ describe('applying rules', () => {
 
         history.pushState(null, '', '/pushed');
         navigation.dispatchEvent(new Event('currententrychange'));
+        expect(mockInserted).toHaveLength(0);
         await Promise.resolve();
         expect(getRuleStatuses().map(({id}) => id)).toEqual(['pushed']);
 
@@ -284,4 +287,16 @@ describe('applying rules', () => {
         expect(mockInserted).toHaveLength(0);
     });
 
+    it('tears down when the current read discovers an invalidated extension context', async () => {
+        mockRules = [rule('saved', '#a')];
+        onThemeApplied();
+        await Promise.resolve();
+        expect(mockInserted).toHaveLength(1);
+
+        mockReadRules.mockRejectedValueOnce(new Error('Extension context invalidated.'));
+        await applyUserRules();
+        expect(getRuleStatuses()).toEqual([]);
+        expect(mockInserted).toHaveLength(0);
+        expect(storageListeners.size).toBe(0);
+    });
 });

@@ -559,7 +559,6 @@ function isAnotherDarkReaderInstanceActive() {
         return false;
     }
     createDarkReaderInstanceMarker();
-    addMetaListener();
     return false;
 }
 
@@ -619,10 +618,14 @@ function tryInvertChromePDF() {
     });
 }
 
+// A theme request can be deferred until <head> exists or vetoed by a page lock.
+let onActiveChange: ((active: boolean) => void) | null = null;
+
 /**
  * TODO: expose this function to API builds via src/api function enable()
  */
-export function createOrUpdateDynamicTheme(theme: Theme, dynamicThemeFixes: DynamicThemeFix[] | null, iframe: boolean): void {
+export function createOrUpdateDynamicTheme(theme: Theme, dynamicThemeFixes: DynamicThemeFix[] | null, iframe: boolean, onChange: ((active: boolean) => void) | null = null): void {
+    onActiveChange = onChange;
     const dynamicThemeFix = selectRelevantFix(document.location.href, dynamicThemeFixes);
 
     // Most websites will have only the generic fix applied ('*'), some will have generic fix and one site-specific fix (two in total),
@@ -655,7 +658,7 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
         'sepia',
     ];
 
-    if (prevTheme && prevFixes) {
+    if (prevTheme && prevFixes && !isDRLocked()) {
         const themeKeys = new Set<keyof Theme>([
             ...(Object.keys(theme) as Array<keyof Theme>),
             ...(Object.keys(prevTheme) as Array<keyof Theme>),
@@ -679,6 +682,7 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
             palette.background.forEach((color) => modifyBackgroundColor(color, theme!));
             palette.text.forEach((color) => modifyForegroundColor(color, theme!));
             palette.border.forEach((color) => modifyBorderColor(color, theme!));
+            onActiveChange?.(true);
             return;
         }
 
@@ -708,7 +712,11 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
             // ADR 0001 item 7: data-darkreader-mode / -scheme used to be written onto <html>
             // here. <html> is page-owned. The scheme is now resolved statically into our own
             // catalog CSS (resolveSchemeSelectors), and nothing read the mode attribute.
+            prevTheme = theme;
+            prevFixes = fixes;
+            addMetaListener();
             createThemeAndWatchForUpdates();
+            onActiveChange?.(true);
         };
 
         const failure = () => {
@@ -716,8 +724,7 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
         };
 
         if (isDRLocked()) {
-            removeFallback();
-            cleanFallbackStyle();
+            failure();
         } else if (isAnotherDarkReaderInstanceActive()) {
             interceptOldScript({
                 success,
@@ -749,9 +756,6 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
         });
         headObserver.observe(document, {childList: true, subtree: true});
     }
-
-    prevTheme = theme;
-    prevFixes = fixes;
 }
 
 function removeProxy() {
@@ -855,6 +859,7 @@ function setupDocumentPiPFontFix(): void {
 }
 
 export function removeDynamicTheme(): void {
+    onActiveChange?.(false);
     // Nothing to un-write here any more: the theme no longer marks <html>.
     cleanDynamicThemeCache();
     removeFallback();
@@ -883,6 +888,7 @@ export function removeDynamicTheme(): void {
 }
 
 export function cleanDynamicThemeCache(): void {
+    onActiveChange = null;
     variablesStore.clear();
     parsedURLCache.clear();
     cleanFilterSelectors();

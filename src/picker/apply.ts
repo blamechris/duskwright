@@ -9,13 +9,15 @@
 import {acquireSlot, SLOT_BAND} from '../purity/owned-sheet';
 import type {OwnedSlot} from '../purity/owned-sheet';
 import type {Rule} from '../rules/schema';
-import {getRulesForUrl} from '../rules/storage';
+import {getRulesForUrl, RULE_KEY_PREFIX} from '../rules/storage';
 
 import {classifyMatches, countMatches} from './degradation';
 import type {RuleStatus, RuleStatusKind} from './degradation';
 
 let slot: OwnedSlot | null = null;
 let themeActive = false;
+let readVersion = 0;
+let currentUrl: string | null = null;
 
 /**
  * Whether `selector` parses as exactly one plain selector and nothing else.
@@ -57,7 +59,6 @@ function removeSlot(): void {
 
 /** Rules read from storage for this page; re-evaluated when the document finishes loading. */
 let currentRules: Rule[] = [];
-let loadListenerAdded = false;
 let statuses: RuleStatus[] = [];
 
 /** Per-rule outcome of the last evaluation in this frame. */
@@ -71,6 +72,9 @@ export function getRuleStatuses(): RuleStatus[] {
  * forgets its slots, which would leave a stale handle here.
  */
 function evaluateRules(): void {
+    if (!themeActive || currentUrl !== location.href) {
+        return;
+    }
     removeSlot();
     const results = currentRules.map((rule) => {
         if (!isPlainSelector(rule.selector)) {
@@ -99,48 +103,88 @@ function evaluateRules(): void {
     statuses = results.map(({rule, status, count}) => ({id: rule.id, selector: rule.selector, status, count}));
 }
 
-/** Counting before the element is parsed would report a false zero, so wait for the parse. */
-function evaluateWhenParsed(): void {
-    if (document.readyState !== 'loading') {
-        evaluateRules();
-        return;
-    }
-    document.addEventListener('DOMContentLoaded', () => {
-        if (themeActive) {
-            evaluateRules();
-        }
-    }, {once: true});
+function resetRules(): void {
+    currentRules = [];
+    statuses = [];
+    removeSlot();
 }
 
 /** Re-read the rules for this page and evaluate them against the document. */
 export async function applyUserRules(): Promise<void> {
-    const rules = await getRulesForUrl(location.href);
-    // The site may have been disabled while storage was being read.
     if (!themeActive) {
         return;
     }
-    currentRules = rules.filter((rule) => rule.enabled && rule.treatment === 'invert');
-    if (!loadListenerAdded) {
-        loadListenerAdded = true;
-        window.addEventListener('load', () => {
-            if (themeActive) {
-                evaluateRules();
-            }
-        });
+    const version = ++readVersion;
+    const url = location.href;
+    if (currentUrl !== url) {
+        resetRules();
+        currentUrl = url;
     }
-    evaluateWhenParsed();
+
+    let rules: Rule[];
+    try {
+        rules = await getRulesForUrl(url);
+    } catch (error) {
+        if (version === readVersion && error instanceof Error && error.message === 'Extension context invalidated.') {
+            clearUserRules();
+        }
+        return;
+    }
+    // A newer refresh or teardown may have superseded this storage read.
+    if (version !== readVersion || url !== location.href) {
+        return;
+    }
+    currentRules = rules.filter((rule) => rule.enabled && rule.treatment === 'invert');
+    if (document.readyState !== 'loading') {
+        evaluateRules();
+    }
 }
 
-/** The theme is on for this site: apply the rules. */
-export function onThemeApplied(): void {
-    themeActive = true;
+function refreshRules(): void {
     void applyUserRules();
 }
 
-/** The theme was torn down for this site: stop applying rules. */
+function onStorageChange(changes: Record<string, chrome.storage.StorageChange>, area: string): void {
+    if (area === 'local' && Object.keys(changes).some((key) => key.startsWith(RULE_KEY_PREFIX))) {
+        refreshRules();
+    }
+}
+
+/** The theme is on for this site: watch and apply the rules. */
+export function onThemeApplied(): void {
+    if (!themeActive) {
+        themeActive = true;
+        try {
+            chrome.storage.onChanged.addListener(onStorageChange);
+        } catch {
+            // The extension context may already have been invalidated.
+            clearUserRules();
+            return;
+        }
+        window.navigation?.addEventListener('currententrychange', refreshRules);
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', evaluateRules, {once: true});
+        }
+        window.addEventListener('load', evaluateRules);
+    }
+    refreshRules();
+}
+
+/** The theme was torn down for this site: stop watching and applying rules. */
 export function clearUserRules(): void {
+    if (!themeActive) {
+        return;
+    }
     themeActive = false;
-    currentRules = [];
-    statuses = [];
-    removeSlot();
+    readVersion++;
+    currentUrl = null;
+    resetRules();
+    window.navigation?.removeEventListener('currententrychange', refreshRules);
+    document.removeEventListener('DOMContentLoaded', evaluateRules);
+    window.removeEventListener('load', evaluateRules);
+    try {
+        chrome.storage.onChanged.removeListener(onStorageChange);
+    } catch {
+        // An invalidated extension context can no longer deliver storage changes.
+    }
 }
