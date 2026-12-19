@@ -724,7 +724,15 @@ export function createOrUpdateDynamicThemeInternal(themeConfig: Theme, dynamicTh
         };
 
         if (isDRLocked()) {
-            failure();
+            if (prevTheme) {
+                failure();
+                return;
+            }
+            // No active theme to restore. Only the startup fallback may be present.
+            removeFallback();
+            cleanFallbackStyle();
+            onActiveChange?.(false);
+            onActiveChange = null;
         } else if (isAnotherDarkReaderInstanceActive()) {
             interceptOldScript({
                 success,

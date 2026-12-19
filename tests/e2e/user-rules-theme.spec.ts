@@ -251,6 +251,12 @@ test('a late dynamic theme lock clears statuses and prevents reapplication', asy
     await page.goto(url);
     await expect.poll(filter).toContain('invert');
     await page.evaluate(() => {
+        const color = document.createElement('meta');
+        color.name = 'theme-color';
+        color.content = '#ffffff';
+        document.head.append(color);
+    });
+    await page.evaluate(() => {
         const lock = document.createElement('meta');
         lock.name = 'darkreader-lock';
         document.head.append(lock);
@@ -260,9 +266,12 @@ test('a late dynamic theme lock clears statuses and prevents reapplication', asy
     // Switch through a working static theme to prove the locked dynamic request was handled.
     await ask({type: 'ui-bg-set-theme', data: {engine: 'staticTheme'}});
     await expect.poll(filter).toContain('invert');
+    const color = page.locator('meta[name="theme-color"]');
+    await color.evaluate((meta) => meta.setAttribute('content', '#abcdef'));
     await ask({type: 'ui-bg-set-theme', data: {engine: 'dynamicTheme'}});
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__darkreader__wasEnabledForHost'))).toBe('false');
     expect(await filter()).toBe('none');
     expect(await statuses()).toEqual([]);
     expect(await ruleCss()).toEqual([]);
+    await expect(color).toHaveAttribute('content', '#abcdef');
 });
