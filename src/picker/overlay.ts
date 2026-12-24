@@ -76,6 +76,26 @@ function isHandledKey(e: KeyboardEvent): boolean {
 
 const SWALLOWED: Array<keyof DocumentEventMap> = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'dblclick', 'contextmenu'];
 
+const NOTICE_MS = 4000;
+
+/**
+ * Shows a short message in our own shadow root, on the same exempt host the picker uses, and
+ * removes it again. For outcomes the user must see after the picker has already closed.
+ */
+export function showPickerNotice(message: string): void {
+    const host = document.createElement('div');
+    host.id = HOST_ID;
+    host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+    const shadow = host.attachShadow({mode: 'closed'});
+    const note = document.createElement('div');
+    note.setAttribute('role', 'alert');
+    note.style.cssText = 'position:fixed;right:16px;bottom:16px;max-width:360px;padding:8px 12px;font:13px/1.4 system-ui,sans-serif;color:#fff;background:#8c1d2b;border-radius:4px;pointer-events:none;';
+    note.textContent = message;
+    shadow.append(note);
+    document.documentElement.appendChild(host);
+    setTimeout(() => host.remove(), NOTICE_MS);
+}
+
 export function startPicker(callbacks: PickerCallbacks): PickerSession {
     const host = document.createElement('div');
     host.id = HOST_ID;
