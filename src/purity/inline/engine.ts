@@ -36,7 +36,9 @@ export type InlineThemer = (property: string, value: string) => string | null | 
  *
  * `svgFill` and `svgInvert` are a **gauge of registered elements** (#87): an element counts once
  * however often the discovery pass re-visits it, stops counting when it is released or no
- * longer needs the work, and is forgotten on `resetRules()`. `asyncImage` counts declarations
+ * longer needs the work, and is forgotten on `resetRules()`. Nothing releases an element the
+ * page REMOVES, so a removed element keeps counting until the next reset, exactly as its rules
+ * stay in the sheet (eviction is #68). `asyncImage` counts declarations
  * refused (or answered asynchronously) when their rule was first built, so it is per distinct
  * declaration, not per element.
  *
