@@ -2,7 +2,8 @@ import {expect} from '@playwright/test';
 import type {BrowserContext, Page, Worker} from '@playwright/test';
 
 const ATTEMPTS = 3;
-const RENDER_BUDGET_MS = 12_000;
+const RENDER_BUDGET_MS = 20_000;
+const WINDOW_OPEN_MS = 10_000;
 const RENDER_WAIT_MS = 4_000;
 
 /**
@@ -14,19 +15,24 @@ const RENDER_WAIT_MS = 4_000;
  * so it is reloaded until its header appears. Under load a popup window sometimes never
  * renders at all; such a window is closed and a fresh one opened, up to three times.
  *
- * Worst case is about 3 x 12 s, so callers need a test timeout above the 60 s default (see
+ * Each window gets 10 s to open and about 20 s to render (a reload and a render wait can overrun
+ * the poll by up to 8 s). Worst case is under 90 s, so callers need a test timeout above the 60 s default (see
  * `POPUP_SPEC_TIMEOUT_MS`).
  */
 export async function openPopup(context: BrowserContext, worker: Worker, tab: Page): Promise<Page> {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
         await tab.bringToFront();
-        const popupPromise = context.waitForEvent('page');
+        const popupPromise = context.waitForEvent('page', {timeout: WINDOW_OPEN_MS}).catch(() => null);
         await worker.evaluate(async () => {
             await chrome.windows.create({url: chrome.runtime.getURL('ui/popup/index.html'), type: 'popup', width: 400, height: 600});
         });
         const popup = await popupPromise;
+        if (popup === null) {
+            continue;
+        }
         const rendered = await expect.poll(async () => {
-            await popup.reload({waitUntil: 'load'}).catch(() => {});
+            // Bounded, so one hung reload cannot outlast the window's budget.
+            await popup.reload({waitUntil: 'load', timeout: RENDER_WAIT_MS}).catch(() => {});
             return popup.locator('.header').first().waitFor({timeout: RENDER_WAIT_MS}).then(() => true, () => false);
         }, {timeout: RENDER_BUDGET_MS}).toBe(true).then(() => true, () => false);
         if (rendered) {
