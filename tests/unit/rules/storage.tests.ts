@@ -1,4 +1,4 @@
-import {deleteRule, getRules, getRulesForUrl, ruleKey, saveRule} from '../../../src/rules/storage';
+import {deleteRule, getRules, getRulesForUrl, ruleKey, saveRule, setRuleEnabled} from '../../../src/rules/storage';
 import type {Rule} from '../../../src/rules/schema';
 
 type Store = Record<string, unknown>;
@@ -142,4 +142,23 @@ test('a record stored under a key that does not match its id is reported invalid
     const {rules, invalid} = await getRules();
     expect(rules).toEqual([]);
     expect(invalid.map((i) => i.key)).toEqual([ruleKey('other-id')]);
+});
+
+test('setRuleEnabled flips only that rule and leaves the rest of the record', async () => {
+    await saveRule(rule(1));
+    await saveRule(rule(2));
+    expect(await setRuleEnabled(rule(1).id, false)).toBe(true);
+    const {rules} = await getRules();
+    expect(rules.find((r) => r.id === rule(1).id)).toEqual(rule(1, {enabled: false}));
+    expect(rules.find((r) => r.id === rule(2).id)!.enabled).toBe(true);
+    expect(await setRuleEnabled(rule(1).id, true)).toBe(true);
+    expect((await getRules()).rules.find((r) => r.id === rule(1).id)!.enabled).toBe(true);
+});
+
+test('setRuleEnabled on a missing or invalid record writes nothing', async () => {
+    expect(await setRuleEnabled(rule(9).id, false)).toBe(false);
+    local[ruleKey(rule(8).id)] = {junk: true};
+    expect(await setRuleEnabled(rule(8).id, false)).toBe(false);
+    expect(local[ruleKey(rule(8).id)]).toEqual({junk: true});
+    expect(Object.keys(local)).toEqual([ruleKey(rule(8).id)]);
 });

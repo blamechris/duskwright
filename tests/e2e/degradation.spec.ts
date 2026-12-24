@@ -126,5 +126,6 @@ test('the popup shows no notice when every rule applies', async () => {
     await expect.poll(async () => (await ruleStatuses())[0]?.status).toBe('applied');
     const popup = await openPopup();
     await popup.waitForTimeout(1500);
-    await expect(popup.locator('.duskwright-rule-notice')).toHaveCount(0);
+    // The saved-rules list is still shown; only the degraded warning must be absent.
+    await expect(popup.locator('.duskwright-rule-notice__degraded')).toHaveCount(0);
 });

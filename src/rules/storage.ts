@@ -66,3 +66,18 @@ export async function getRulesForUrl(url: string): Promise<Rule[]> {
 export async function deleteRule(id: string): Promise<void> {
     await chrome.storage.local.remove(ruleKey(id));
 }
+
+/**
+ * Flips `enabled` on a stored rule. Returns false, writing nothing, when the record is missing
+ * or no longer validates. Touches only that rule's key.
+ */
+export async function setRuleEnabled(id: string, enabled: boolean): Promise<boolean> {
+    const key = ruleKey(id);
+    const stored = (await chrome.storage.local.get(key))[key];
+    const result = migrate(stored);
+    if (!result.ok || result.rule.id !== id) {
+        return false;
+    }
+    await chrome.storage.local.set({[key]: {...result.rule, enabled}});
+    return true;
+}
