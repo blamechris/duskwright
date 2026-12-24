@@ -144,6 +144,36 @@ describe('rewriteCatalogMarkers', () => {
         });
     });
 
+    describe('B — a selector LIST is not collapsed (#92)', () => {
+        // The collapse rewrites the whole rule. In a list, the other alternatives had an
+        // UNCONDITIONAL declaration; collapsing would leave them setting only the marker
+        // property, gated on a theming they never had. The presence-test fallback rewrites the
+        // marker alternative alone.
+        it('keeps an alternative BEFORE the marker as written', () => {
+            const out = rewriteCatalogMarkers('.foo,\n[data-darkreader-inline-fill] { fill: black !important; }');
+            expect(out).toBe(`.foo,\n${FILL_PRESENCE} { fill: black !important; }`);
+            expect(out).not.toContain('--darkreader-inline-fill:');
+        });
+
+        it('keeps an alternative AFTER the marker as written', () => {
+            const out = rewriteCatalogMarkers('[data-darkreader-inline-fill],\n.foo { fill: black !important; }');
+            expect(out).toBe(`${FILL_PRESENCE},\n.foo { fill: black !important; }`);
+            expect(out).not.toContain('--darkreader-inline-fill:');
+        });
+
+        it('still collapses a later single-selector rule, and a comma inside :is() is not a list', () => {
+            const css = '.a, .b { color: red; }\n.wrap:is(.x, .y) [data-darkreader-inline-fill] { fill: black !important; }';
+            expect(rewriteCatalogMarkers(css))
+                .toBe('.a, .b { color: red; }\n.wrap:is(.x, .y) * { --darkreader-inline-fill: black !important; }');
+        });
+
+        it('looks only at the rule\'s own selector, inside an enclosing block too', () => {
+            const css = '@media screen { .a, .b { color: red; } [data-darkreader-inline-fill] { fill: black !important; } }';
+            expect(rewriteCatalogMarkers(css))
+                .toBe('@media screen { .a, .b { color: red; } * { --darkreader-inline-fill: black !important; } }');
+        });
+    });
+
     describe('C — negated marker', () => {
         it('negates a real presence test rather than matching everything', () => {
             // Left alone this is the dangerous one: with no marker written, :not(...) matches

@@ -205,6 +205,33 @@ const MARKER_SELECTOR = /\[data-darkreader-inline-([a-z-]+)\]/g;
 const MARKER_RULE =
     /([^\s>+~,{}]*)\[data-darkreader-inline-([a-z-]+)\]([^\s>+~,{}]*)([^{}]*)\{((?:[^{}]|\$\{[^{}]*\})*)\}/g;
 
+/** Commas outside any parentheses: more than zero means a selector LIST, not one selector. */
+function hasTopLevelComma(selector: string): boolean {
+    let depth = 0;
+    for (const c of selector) {
+        if (c === '(') {
+            depth++;
+        } else if (c === ')') {
+            depth--;
+        } else if (c === ',' && depth === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * The part of the rule's selector that precedes a MARKER_RULE match.
+ *
+ * The match cannot start before a comma or combinator, so `.foo,\n[data-…]` matches from the
+ * marker and leaves `.foo,\n` outside. Everything back to the previous rule's `}` (or the `{`
+ * of an enclosing block) is selector text.
+ */
+function selectorTextBefore(css: string, offset: number): string {
+    const start = Math.max(css.lastIndexOf('}', offset - 1), css.lastIndexOf('{', offset - 1)) + 1;
+    return css.slice(start, offset);
+}
+
 /** Split a declaration block on top-level `;`, leaving `${...}` templates intact. */
 function splitDeclarations(body: string): string[] {
     const out: string[] = [];
@@ -244,6 +271,15 @@ function splitDeclarations(body: string): string[] {
  * gated the WHOLE rule on the marker, and moving only the matching declarations would ungate
  * the rest. All six rules in the catalog today are single-property; a synced rule that is not
  * degrades to "this fix does not apply", which is honest.
+ *
+ * Also returns null when the selector is a LIST (#92). The collapse rewrites the whole rule, so
+ * `.foo, [data-…] { fill: black }` would become `.foo, * { --darkreader-inline-fill: black }`
+ * and `.foo` — which had an unconditional `fill` — would lose it. The presence-test fallback
+ * rewrites only the marker alternative and leaves the others as written.
+ *
+ * The collapse also assumes the catalog rule carries `!important`. Without it, the collapsed
+ * rule can lose to the `initial` reset in the rule we emit (ADR 0006 D4); every rule in the
+ * catalog today has it.
  */
 function collapseMarkerRule(
     compoundBefore: string,
@@ -251,9 +287,13 @@ function collapseMarkerRule(
     compoundAfter: string,
     restOfSelector: string,
     body: string,
+    selectorBefore: string,
 ): string | null {
     const styleProp = MARKER_PROPERTIES[suffix];
     if (!styleProp) {
+        return null;
+    }
+    if (hasTopLevelComma(selectorBefore) || hasTopLevelComma(restOfSelector)) {
         return null;
     }
     const declarations = splitDeclarations(body);
@@ -320,8 +360,8 @@ export function rewriteCatalogMarkers(cssText: string): string {
     // property, which the rules we emit already consume (ADR 0006 D4). That is exact: the
     // property is read on exactly the elements we themed, so there is no presence test to get
     // wrong — and this module got one wrong three times.
-    out = out.replace(MARKER_RULE, (match, before: string, suffix: string, after: string, rest: string, body: string) => {
-        return collapseMarkerRule(before, suffix, after, rest, body) ?? match;
+    out = out.replace(MARKER_RULE, (match, before: string, suffix: string, after: string, rest: string, body: string, offset: number, css: string) => {
+        return collapseMarkerRule(before, suffix, after, rest, body, selectorTextBefore(css, offset)) ?? match;
     });
 
     // Anything the collapse refused keeps the presence-test approximation, which is the honest
