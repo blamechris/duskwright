@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Video player with clear overlays</title>
+<style>
+body{background:#ffffff;color:#111111;font:16px system-ui;margin:0;padding:24px}
+/* A watch-page player: a black stage, the video, and overlay layers the page leaves clear. */
+#movie_player{position:relative;width:640px;height:360px;background:#000000;overflow:hidden}
+#movie_player .video{position:absolute;inset:0;background:rgb(200, 30, 30)}
+/* Declared nowhere. Natively the declaration is invalid at computed-value time: transparent. */
+.overlay-unset{position:absolute;inset:20px;background-color:var(--overlay-never-declared)}
+.overlay-unset-inner{position:absolute;inset:40px;background-color:var(--also-never-declared)}
+/* Declared, but only on another element (YouTube's ad avatar): undefined where it is used. */
+.elsewhere{--scoped-bg:#ffffff}
+.overlay-scoped{position:absolute;inset:60px;background-color:var(--scoped-bg)}
+/* Declared and translucent: must keep being themed. */
+:root{--scrim:rgba(255, 255, 255, 0.4);--panel:#f4f4f4}
+.scrim{position:absolute;left:0;right:0;bottom:0;height:60px;background-color:var(--scrim)}
+.controls{position:absolute;right:8px;top:8px;width:80px;height:32px;background-color:var(--panel)}
+/* Declared later by a second sheet: the engine must not treat it as undeclared. */
+.late{position:absolute;left:8px;top:8px;width:80px;height:32px;background-color:var(--late-panel)}
+/* Layout modes: the same layers when the player grows (theater) or fills the viewport. */
+#movie_player.theater{width:960px;height:540px}
+#movie_player.fullscreen{position:fixed;inset:0;width:100vw;height:100vh;z-index:10}
+</style>
+<style>:root{--late-panel:#eeeeee}</style>
+</head>
+<body>
+<h1>Video player</h1>
+<p>Overlay layers the page leaves transparent must stay transparent, so the video shows through.</p>
+<div id="movie_player">
+  <div class="video"></div>
+  <div class="overlay-unset"></div>
+  <div class="overlay-unset-inner"></div>
+  <div class="overlay-scoped"></div>
+  <div class="scrim"></div>
+  <div class="controls"></div>
+  <div class="late"></div>
+</div>
+<div class="elsewhere" hidden></div>
+<p id="description">Description text under the player.</p>
+</body>
+</html>

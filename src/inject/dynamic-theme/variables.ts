@@ -27,8 +27,6 @@ const VAR_TYPE_TEXT_COLOR = 1 << 1;
 const VAR_TYPE_BORDER_COLOR = 1 << 2;
 const VAR_TYPE_BG_IMG = 1 << 3;
 
-const shouldSetDefaultColor = !location.hostname.startsWith('www.ebay.') && !location.hostname.includes('.ebay.');
-
 export class VariablesStore {
     private varTypes = new Map<string, number>();
     private rulesQueue = new Set<CSSRuleList | CSSRule[]>();
@@ -270,14 +268,17 @@ export class VariablesStore {
         }
         if (property === 'background-color' || (isSimpleConstructedColor && property === 'background')) {
             return (theme) => {
-                const defaultFallback = shouldSetDefaultColor ?
-                    tryModifyBgColor(isConstructedColor ? '255, 255, 255' : '#ffffff', theme) :
-                    'transparent';
+                // Where our mirrored variable is not defined, the page's own variable is not
+                // defined either (the mirror is declared by the same rules), so the page's
+                // declaration is invalid at computed-value time and background-color falls back
+                // to transparent. A solid stand-in colour painted opaque boxes over layers the
+                // page leaves clear, such as the overlays above a YouTube video. Upstream
+                // already did this for eBay; it is now the rule everywhere.
                 return replaceCSSVariablesNames(
                     sourceValue,
                     (v) => wrapBgColorVariableName(v),
                     (fallback) => tryModifyBgColor(fallback, theme),
-                    defaultFallback,
+                    'transparent',
                 );
             };
         }
