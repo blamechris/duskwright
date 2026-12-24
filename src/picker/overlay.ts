@@ -83,6 +83,7 @@ const NOTICE_MS = 4000;
  * removes it again. For outcomes the user must see after the picker has already closed.
  */
 export function showPickerNotice(message: string): void {
+    document.getElementById(HOST_ID)?.remove();
     const host = document.createElement('div');
     host.id = HOST_ID;
     host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
