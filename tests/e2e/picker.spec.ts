@@ -109,7 +109,7 @@ test('events the page dispatches itself do not pick: nothing is stored, the over
     // The picker is still live: a real click afterwards picks.
     await page.mouse.click(point.x, point.y);
     await expect(page.locator(HOST)).toHaveCount(0);
-    expect(await storedRules()).toHaveLength(1);
+    await expect.poll(async () => (await storedRules()).length).toBe(1);
 });
 
 test('a stored selector that smuggles declarations is not applied; a plain one still is', async () => {
