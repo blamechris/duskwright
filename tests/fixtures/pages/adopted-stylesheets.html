@@ -3,12 +3,15 @@
 <head><meta charset="utf-8"><title>adoptedStyleSheets page</title>
 <style>body{font:16px system-ui;margin:0;padding:24px}</style></head>
 <body>
-<h1>Constructed stylesheets</h1><p class='themed'>Styled entirely via <code>document.adoptedStyleSheets</code>. Our own sheet must be appended, never assigned over the array — a page holding a reference to it must still see that reference intact.</p><div id='probe'></div>
+<h1>Constructed stylesheets</h1><p class='themed'>Styled entirely via <code>document.adoptedStyleSheets</code>. Our own sheet must be appended, never assigned over the array — reassigning it silently drops the page's own sheets.</p><div id='probe'></div>
 <script>
 const sheet = new CSSStyleSheet();
 sheet.replaceSync('body{background:#fff;color:#111}.themed{background:#eef;padding:12px}');
 document.adoptedStyleSheets.push(sheet);
-// The page keeps a live reference. If anything reassigns the array, this detaches.
+// The page keeps a live reference. Reassigning the array does NOT detach it: Chromium writes
+// through to the same backing array, so identity stays equal while the page's own sheet is
+// dropped from both. What the harness checks is membership: every sheet the page adopted is
+// still present, and the held reference still holds the same sheets as the live array.
 window.__pageAdoptedRef = document.adoptedStyleSheets;
 window.__pageSheetCount = document.adoptedStyleSheets.length;
 </script>
