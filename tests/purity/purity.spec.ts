@@ -127,10 +127,11 @@ for (const entry of manifest.fixtures) {
             // dropping one of them is caught (#97).
             const countOf = (texts: string[], text: string) => texts.filter((t) => t === text).length;
             for (const sheet of new Set(before.stylesheets.adopted)) {
+                const expected = countOf(before.stylesheets.adopted, sheet);
                 expect(
                     countOf(after.stylesheets.adopted, sheet),
-                    'a stylesheet the page adopted was modified or removed',
-                ).toBeGreaterThanOrEqual(countOf(before.stylesheets.adopted, sheet));
+                    `a stylesheet the page adopted was modified or removed (expected ${expected} of ${JSON.stringify(sheet.slice(0, 80))})`,
+                ).toBeGreaterThanOrEqual(expected);
             }
 
             expect(after.html, 'serialized page HTML changed').toBe(before.html);
