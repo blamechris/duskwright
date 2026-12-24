@@ -7,7 +7,6 @@ import bundleHTML from './bundle-html.js';
 import bundleJS from './bundle-js.js';
 import bundleLocales from './bundle-locales.js';
 import bundleManifest from './bundle-manifest.js';
-import bundleSignature from './bundle-signature.js';
 import clean from './clean.js';
 import codeStyle from './code-style.js';
 import copy from './copy.js';
@@ -35,13 +34,6 @@ const buildTask = [
     zip,
 ];
 
-const signedBuildTask = [
-    ...standardTask,
-    codeStyle,
-    bundleSignature,
-    zip,
-];
-
 async function build({platforms, debug, watch, log: logging, test, version}) {
     log.ok('BUILD');
     platforms = {
@@ -49,7 +41,7 @@ async function build({platforms, debug, watch, log: logging, test, version}) {
         [PLATFORM.API]: false,
     };
     try {
-        await runTasks(debug ? standardTask : (version ? signedBuildTask : buildTask), {platforms, debug, watch, log: logging, test, version});
+        await runTasks(debug ? standardTask : buildTask, {platforms, debug, watch, log: logging, test, version});
         if (watch) {
             standardTask.forEach((task) => task.watch(platforms));
             reload.reload({type: reload.FULL});

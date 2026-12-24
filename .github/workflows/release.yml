@@ -89,9 +89,7 @@ jobs:
             *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
-      # Note: NOT `--version=`. That flag routes through signedBuildTask, which throws for
-      # anything but Firefox MV2 (tasks/bundle-signature.js) — a target this fork does not
-      # build. Plain `npm run build` is correct; the stores do the signing.
+      # Plain `npm run build`; the stores do the signing.
       - name: Build
         run: npm run build
 
