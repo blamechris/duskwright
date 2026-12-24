@@ -392,8 +392,21 @@ export class InlineStyleEngine {
     }
 
     clear(): void {
-        this.emitter.clear();
+        this.resetRules();
         this.sheets.clear();
+    }
+
+    /**
+     * Forget every rule and every element's remembered attribute, but keep the attached sheets.
+     *
+     * For a structural theme change (#86). `register()` short-circuits on an element whose
+     * attributes have not changed, and that shortcut carries no theme, so a new mode would
+     * otherwise keep every rule themed for the old one. After this, the next registration pass
+     * re-themes every element; the sheets are emptied at the next `commit()`, which that pass
+     * ends with.
+     */
+    resetRules(): void {
+        this.emitter.clear();
         this.deferred = {svgFill: 0, svgInvert: 0, asyncImage: 0};
     }
 

@@ -286,6 +286,62 @@ describe('InlineStyleEngine', () => {
         });
     });
 
+    describe('resetRules (structural theme change, #86)', () => {
+        // The themer reads the current theme from outside the engine, as the real one does.
+        let mode = 'dark';
+        const modal: InlineThemer = (property, value) => (themeIt(property, value) === null ? null : `${mode}(${value})`);
+
+        it('re-themes an unchanged element after a reset, where a plain re-register does not', () => {
+            mode = 'dark';
+            const e = makeEngine(modal);
+            const el = {};
+            e.registerFacts(el, facts({style: 'color:#333'}));
+            expect(e.buildCSS()).toContain('dark(#333)');
+
+            mode = 'light';
+            // Unchanged attributes short-circuit: the rule keeps the old mode's value.
+            e.registerFacts(el, facts({style: 'color:#333'}));
+            expect(e.buildCSS()).toContain('dark(#333)');
+
+            e.resetRules();
+            e.registerFacts(el, facts({style: 'color:#333'}));
+            expect(e.buildCSS()).toContain('light(#333)');
+            expect(e.buildCSS()).not.toContain('dark(#333)');
+        });
+
+        it('keeps the attached sheets, and the next commit writes the new rules into them', () => {
+            mode = 'dark';
+            const e = makeEngine(modal);
+            const sheet = {textContent: ''} as HTMLStyleElement;
+            e.attachSheet(sheet);
+            const el = {};
+            e.registerFacts(el, facts({style: 'color:#333'}));
+            e.commit();
+            expect(sheet.textContent).toContain('dark(#333)');
+
+            mode = 'light';
+            e.resetRules();
+            e.registerFacts(el, facts({style: 'color:#333'}));
+            expect(e.commit()).toBe(true);
+            expect(sheet.textContent).toContain('light(#333)');
+            expect(sheet.textContent).not.toContain('dark(#333)');
+        });
+
+        it('drops the rule of an element that is not registered again', () => {
+            mode = 'dark';
+            const e = makeEngine(modal);
+            const gone = {};
+            e.registerFacts(gone, facts({style: 'color:#333'}));
+            e.resetRules();
+            expect(e.buildCSS()).toBe('');
+            // Releasing an element registered before the reset must not touch newer rules.
+            const kept = {};
+            e.registerFacts(kept, facts({style: 'color:#333'}));
+            e.release(gone);
+            expect(e.buildCSS()).toContain('dark(#333)');
+        });
+    });
+
     describe('deferred work is counted, not silently dropped', () => {
         it('counts a shape fill and an svg logo', () => {
             const e = makeEngine();

@@ -119,6 +119,14 @@ export function attachInlineStyleSheet(style: TextSink): void {
     inlineEngine().attachSheet(style);
 }
 
+/**
+ * Drop every inline rule so the next registration pass re-themes each element (#86). Called on a
+ * structural theme change, such as a mode toggle; the attached sheets are kept.
+ */
+export function resetInlineStyleRules(): void {
+    inlineEngine().resetRules();
+}
+
 /** Write pending rules into every attached sheet. Cheap when nothing changed. */
 export function commitInlineStyles(): void {
     inlineEngine().commit();
