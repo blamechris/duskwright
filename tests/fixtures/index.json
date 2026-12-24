@@ -26,7 +26,7 @@
     {"file": "spa-inline-styles.html", "purityClass": "spa-inline", "cause": 6, "epics": ["E2"],
      "note": "Page-authored style attributes rewritten 8 times, settling ~1.2s. The ADR 0001 items 1-4 case."},
     {"file": "adopted-stylesheets.html", "purityClass": "adopted-stylesheets", "epics": ["E2"],
-     "note": "Holds a live reference to document.adoptedStyleSheets; detects array reassignment (ADR 0001 item 14)."},
+     "note": "Holds a live reference to document.adoptedStyleSheets. Reassignment keeps the reference identical but drops the page's sheets, so the harness asserts membership, not identity (ADR 0001 item 14, #97)."},
     {"file": "shadow-dom-open.html", "purityClass": "shadow-dom", "cause": 2, "epics": ["E2", "E7"],
      "note": "Includes a shadow root nested inside another."},
     {"file": "shadow-dom-closed.html", "cause": 2, "epics": ["E7"],

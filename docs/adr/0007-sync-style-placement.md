@@ -107,7 +107,8 @@ It does not detach. Measured:
 existing backing store in place rather than swapping it. So the identity check the fixture
 documents would pass while the page's stylesheets were being thrown away. The *conclusion*
 "never reassign" is right; the stated mechanism is not, and the fixture's `__pageSheetCount`
-is the half that actually detects anything. Filed as #97 — see D5.
+is the half that actually detects anything. Filed as #97 — see D5. (Since #97 the fixture no
+longer sets `__pageSheetCount`; the purity spec's multiset count of adopted sheets does that job.)
 
 ## Decisions
 
