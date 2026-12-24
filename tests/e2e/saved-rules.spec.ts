@@ -62,9 +62,7 @@ async function storedRules(): Promise<Array<Record<string, any>>> {
     });
 }
 
-/** The popup lists rules for the active tab, so make the fixture tab the active one first. */
 async function openPopup(): Promise<Page> {
-    await page.bringToFront();
     const popupPromise = context.waitForEvent('page');
     await worker.evaluate(async () => {
         await chrome.windows.create({url: chrome.runtime.getURL('ui/popup/index.html'), type: 'popup', width: 400, height: 600});

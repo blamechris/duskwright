@@ -37,15 +37,17 @@ export function RuleNotice(props: {tab: TabInfo}) {
     const loadRules = async () => {
         try {
             store.rules = (await getRules()).rules;
-            store.error = undefined;
         } catch {
             store.error = 'Could not read saved rules.';
         }
         context.refresh();
     };
     const act = async (change: () => Promise<unknown>) => {
+        store.error = undefined;
         try {
-            await change();
+            if ((await change()) === false) {
+                store.error = 'That rule is no longer stored.';
+            }
         } catch {
             store.error = 'Could not change the rule.';
         }
@@ -102,7 +104,9 @@ export function RuleNotice(props: {tab: TabInfo}) {
                                 <button
                                     type="button"
                                     class="duskwright-saved-rules__remove"
-                                    onclick={() => act(() => deleteRule(rule.id))}
+                                    onclick={() => act(async () => {
+                                        await deleteRule(rule.id);
+                                    })}
                                 >
                                     Remove
                                 </button>
