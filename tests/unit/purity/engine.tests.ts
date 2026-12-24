@@ -351,6 +351,55 @@ describe('InlineStyleEngine', () => {
             expect(e.stats().deferred.svgInvert).toBe(1);
         });
 
+        it('counts an element once however often it is re-visited (#87)', () => {
+            // The discovery pass re-visits every element on each render. A running total would
+            // read as "this page has N un-themed shape fills" for an N that only grows.
+            const e = makeEngine();
+            const shape = {};
+            for (let i = 0; i < 5; i++) {
+                e.registerFacts(shape, facts({isSVG: true, fill: '#fff'}));
+            }
+            e.registerFacts({}, facts({isSVG: true, fill: '#000'}));
+            expect(e.stats().deferred.svgFill).toBe(2);
+        });
+
+        it('stops counting an element that no longer needs the work, or is released', () => {
+            const e = makeEngine();
+            const shape = {};
+            const logo = {};
+            e.registerFacts(shape, facts({isSVG: true, fill: '#fff'}));
+            e.registerFacts(logo, facts({isSVG: true, isSVGRoot: true, className: 'logo'}));
+            e.registerFacts(shape, facts({isSVG: true, fill: 'none'}));
+            expect(e.stats().deferred.svgFill).toBe(0);
+            e.release(logo);
+            expect(e.stats().deferred.svgInvert).toBe(0);
+            // Releasing twice, or releasing an element never registered, does not go negative.
+            e.release(logo);
+            e.release({});
+            expect(e.stats().deferred).toMatchObject({svgFill: 0, svgInvert: 0});
+        });
+
+        it('forgets every element on resetRules, and counts them again when re-registered', () => {
+            const e = makeEngine();
+            const shape = {};
+            e.registerFacts(shape, facts({isSVG: true, fill: '#fff'}));
+            e.resetRules();
+            expect(e.stats().deferred.svgFill).toBe(0);
+            // A release from before the reset must not subtract from the new count.
+            e.release(shape);
+            e.registerFacts(shape, facts({isSVG: true, fill: '#fff'}));
+            expect(e.stats().deferred.svgFill).toBe(1);
+        });
+
+        it('stops counting an element when the site ignores everything', () => {
+            const e = makeEngine();
+            const shape = {};
+            e.registerFacts(shape, facts({isSVG: true, fill: '#fff'}));
+            e.setIgnoreSelectors(['*']);
+            e.registerFacts(shape, facts({isSVG: true, fill: '#fff'}));
+            expect(e.stats().deferred.svgFill).toBe(0);
+        });
+
         it('counts a url() background WITHOUT asking the themer for it', () => {
             // Asking starts a real image load and analysis whose result is discarded — wasted
             // work, and a request the page never made.
