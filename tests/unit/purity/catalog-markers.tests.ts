@@ -167,6 +167,18 @@ describe('rewriteCatalogMarkers', () => {
                 .toBe('.a, .b { color: red; }\n.wrap:is(.x, .y) * { --darkreader-inline-fill: black !important; }');
         });
 
+        it('stops at an enclosing block\'s opening brace, so a list in the @media prelude is not the rule\'s', () => {
+            const css = '@media screen, print { [data-darkreader-inline-fill] { fill: black !important; } }';
+            expect(rewriteCatalogMarkers(css))
+                .toBe('@media screen, print { * { --darkreader-inline-fill: black !important; } }');
+        });
+
+        it('is not confused by a ${} colour template in the previous rule\'s body', () => {
+            const css = '.a, .b { color: ${red} !important; }\n[data-darkreader-inline-fill] { fill: black !important; }';
+            expect(rewriteCatalogMarkers(css))
+                .toBe('.a, .b { color: ${red} !important; }\n* { --darkreader-inline-fill: black !important; }');
+        });
+
         it('looks only at the rule\'s own selector, inside an enclosing block too', () => {
             const css = '@media screen { .a, .b { color: red; } [data-darkreader-inline-fill] { fill: black !important; } }';
             expect(rewriteCatalogMarkers(css))

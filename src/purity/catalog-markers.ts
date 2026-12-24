@@ -226,6 +226,10 @@ function hasTopLevelComma(selector: string): boolean {
  * The match cannot start before a comma or combinator, so `.foo,\n[data-…]` matches from the
  * marker and leaves `.foo,\n` outside. Everything back to the previous rule's `}` (or the `{`
  * of an enclosing block) is selector text.
+ *
+ * Limit: braces are not parsed out of strings or comments, so `.a, [title="}"] [data-…]` reads
+ * as a single selector and still collapses. No catalog rule has a brace in a selector string;
+ * a comma in one (`[title="a,b"]`) only refuses the collapse, which is the safe direction.
  */
 function selectorTextBefore(css: string, offset: number): string {
     const start = Math.max(css.lastIndexOf('}', offset - 1), css.lastIndexOf('{', offset - 1)) + 1;
