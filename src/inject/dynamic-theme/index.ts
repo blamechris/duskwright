@@ -15,7 +15,7 @@ import {logInfo, logWarn} from '../utils/log';
 import type {AdoptedStyleSheetManager} from './adopted-style-manger';
 import {createAdoptedStyleSheetOverride, canHaveAdoptedStyleSheets} from './adopted-style-manger';
 import {combineFixes, findRelevantFix} from './fixes';
-import {overrideInlineStyle, getInlineOverrideStyle, attachInlineStyleSheet, commitInlineStyles, resetInlineStyleRules, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
+import {overrideInlineStyle, getInlineOverrideStyle, attachInlineStyleSheet, commitInlineStyles, inlineStyleStats, resetInlineStyleRules, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
 import {changeMetaThemeColorWhenAvailable, restoreMetaThemeColor} from './meta-theme-color';
 import {modifyBackgroundColor, modifyBorderColor, modifyForegroundColor} from './modify-colors';
 import {getModifiedUserAgentStyle, getModifiedFallbackStyle, cleanModificationCache, getSelectionColor, setFilterSelectorHandler} from './modify-css';
@@ -316,6 +316,8 @@ function createDynamicStyleOverrides() {
     // the next frame, and waiting for it would leave inline-styled content unthemed for a
     // frame on every render.
     commitInlineStyles();
+    // #87: debug builds only. What the inline engine could not theme, so the gap is visible.
+    logInfo('Inline styles', inlineStyleStats());
     handleAdoptedStyleSheets(document);
     variablesStore.matchVariablesAndDependents();
 

@@ -34,11 +34,14 @@ export type InlineThemer = (property: string, value: string) => string | null | 
 /**
  * Work this step deliberately does not do, counted rather than silently skipped.
  *
- * These count **encounters, not elements**. The discovery pass re-visits every element on each
- * render, so on a churning page they are running totals rather than a current gauge — do not
- * read `svgFill` as "this page has N un-themed shape fills". #87 tracks making them per-element,
- * together with the thing that has to come first: `inlineStyleStats()` has no caller, and an
- * unreachable counter is the same as no counter. Its consumer is E6 coverage reporting.
+ * `svgFill` and `svgInvert` are a **gauge of registered elements** (#87): an element counts once
+ * however often the discovery pass re-visits it, stops counting when it is released or no
+ * longer needs the work, and is forgotten on `resetRules()`. `asyncImage` counts declarations
+ * refused (or answered asynchronously) when their rule was first built, so it is per distinct
+ * declaration, not per element.
+ *
+ * Read through `inlineStyleStats()`; debug builds log it after each render pass. The intended
+ * consumer is E6 coverage reporting.
  */
 export interface DeferredCounts {
     /**
@@ -255,6 +258,13 @@ export class InlineStyleEngine {
     private ignoreSelectors: readonly string[] = [];
     private ignoreEverything = false;
     private deferred: DeferredCounts = {svgFill: 0, svgInvert: 0, asyncImage: 0};
+    /**
+     * What each registered element currently contributes to `deferred`, so a re-visit replaces
+     * its contribution instead of adding to it. Stamped with the emitter's reset epoch: a
+     * WeakMap cannot be cleared, and an entry from before `resetRules()` must count as absent.
+     */
+    private readonly deferredByElement = new WeakMap<object, {epoch: number; svgFill: number; svgInvert: number}>();
+    private epoch = 0;
 
     constructor({themer, expand, isValidSelector}: InlineEngineOptions) {
         this.isValidSelector = isValidSelector;
@@ -330,7 +340,7 @@ export class InlineStyleEngine {
             // The rule for an ignored element carries a `:not()` excluding it anyway, so
             // emitting it is pure waste. Release rather than skip: an element can be moved
             // into an ignored region after it was registered.
-            this.emitter.release(element);
+            this.release(element);
             return;
         }
         this.registerFacts(element, readElementFacts(element));
@@ -346,7 +356,7 @@ export class InlineStyleEngine {
      */
     registerFacts(token: object, facts: ElementFacts): void {
         if (this.ignoreEverything) {
-            this.emitter.release(token);
+            this.release(token);
             return;
         }
         // Tier 1 FIRST. `update()` releases this element's declaration keys, and the tier-2
@@ -357,13 +367,29 @@ export class InlineStyleEngine {
         }
 
         const {svgFill, svgInvert} = deferredWork(facts);
-        this.deferred.svgFill += svgFill;
-        this.deferred.svgInvert += svgInvert;
+        this.setDeferred(token, svgFill, svgInvert);
     }
 
     /** Drop every rule this element referenced. `object` because the token identifies it. */
     release(token: object): void {
         this.emitter.release(token);
+        this.setDeferred(token, 0, 0);
+    }
+
+    /** Replace this element's contribution to the deferred gauge. */
+    private setDeferred(token: object, svgFill: number, svgInvert: number): void {
+        const previous = this.deferredByElement.get(token);
+        if (previous && previous.epoch === this.epoch) {
+            this.deferred.svgFill -= previous.svgFill;
+            this.deferred.svgInvert -= previous.svgInvert;
+        }
+        this.deferred.svgFill += svgFill;
+        this.deferred.svgInvert += svgInvert;
+        if (svgFill === 0 && svgInvert === 0) {
+            this.deferredByElement.delete(token);
+        } else {
+            this.deferredByElement.set(token, {epoch: this.epoch, svgFill, svgInvert});
+        }
     }
 
     /**
@@ -408,6 +434,7 @@ export class InlineStyleEngine {
     resetRules(): void {
         this.emitter.clear();
         this.deferred = {svgFill: 0, svgInvert: 0, asyncImage: 0};
+        this.epoch++;
     }
 
     private matchesIgnored(element: Element): boolean {
