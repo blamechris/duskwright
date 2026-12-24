@@ -4,6 +4,8 @@ import type {BrowserContext, Page, Worker} from '@playwright/test';
 import {launchContext} from '../purity/harness';
 import {startFixtureServers} from '../fixtures/server.mjs';
 
+import {openPopup as openPopupOver, POPUP_SPEC_TIMEOUT_MS} from './popup';
+
 // Issue #34: a stored selector that stops matching exactly what it matched when saved is not
 // applied, and the popup says so. The same URL is served three times with a different body
 // (context.route), so the only thing that changes between runs is the page DOM.
@@ -14,6 +16,8 @@ const STATUS_MESSAGE = 'duskwright-rule-status';
 
 const WITHOUT_TARGET = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>changed</title></head><body><section id="renamed-header">Renamed</section><section>Other</section></body></html>';
 const WITH_TWO_TARGETS = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>changed</title></head><body><section id="site-header">One</section><section id="site-header">Two</section></body></html>';
+
+test.describe.configure({timeout: POPUP_SPEC_TIMEOUT_MS});
 
 let servers: Awaited<ReturnType<typeof startFixtureServers>>;
 let context: BrowserContext;
@@ -68,23 +72,8 @@ async function ruleStatuses(): Promise<Array<{selector: string; status: string; 
     }, {message: STATUS_MESSAGE, fixtureUrl: url});
 }
 
-/**
- * A popup-type window is not a "normal" window, so the extension's active-tab lookup falls
- * through to the active tab of the normal window: the fixture tab. The popup renders a loader
- * until the background's startup barrier opens, so reload until it has rendered its sections.
- */
-async function openPopup(): Promise<Page> {
-    const popupPromise = context.waitForEvent('page');
-    await worker.evaluate(async () => {
-        await chrome.windows.create({url: chrome.runtime.getURL('ui/popup/index.html'), type: 'popup', width: 400, height: 600});
-    });
-    const popup = await popupPromise;
-    await expect.poll(async () => {
-        await popup.reload({waitUntil: 'load'});
-        return popup.locator('.header').first().waitFor({timeout: 4000}).then(() => true, () => false);
-    }, {timeout: 40000, message: 'popup never rendered'}).toBe(true);
-    return popup;
-}
+/** The popup reports on the active tab, so open it over the fixture tab. */
+const openPopup = () => openPopupOver(context, worker, page);
 
 const filters = () => page.evaluate(() => Array.from(document.querySelectorAll('*')).map((e) => getComputedStyle(e).filter).filter((f) => f !== 'none'));
 

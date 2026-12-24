@@ -4,11 +4,15 @@ import type {BrowserContext, Page, Worker} from '@playwright/test';
 import {launchContext} from '../purity/harness';
 import {startFixtureServers} from '../fixtures/server.mjs';
 
+import {openPopup as openPopupOver, POPUP_SPEC_TIMEOUT_MS} from './popup';
+
 // Issue #131: a saved rule can be listed in the popup, disabled, enabled and removed, and the
 // page follows without a reload (the content script watches the rule keys).
 
 const FIXTURE = 'selectors-stable-ids.html';
 const SELECTOR = '#site-header';
+
+test.describe.configure({timeout: POPUP_SPEC_TIMEOUT_MS});
 
 let servers: Awaited<ReturnType<typeof startFixtureServers>>;
 let context: BrowserContext;
@@ -62,29 +66,8 @@ async function storedRules(): Promise<Array<Record<string, any>>> {
     });
 }
 
-/**
- * The popup lists rules for the active tab, so make the fixture tab the active one first. The
- * popup sometimes never renders under load, so a window that does not is closed and reopened.
- */
-async function openPopup(): Promise<Page> {
-    for (let attempt = 0; attempt < 3; attempt++) {
-        await page.bringToFront();
-        const popupPromise = context.waitForEvent('page');
-        await worker.evaluate(async () => {
-            await chrome.windows.create({url: chrome.runtime.getURL('ui/popup/index.html'), type: 'popup', width: 400, height: 600});
-        });
-        const popup = await popupPromise;
-        const rendered = await expect.poll(async () => {
-            await popup.reload({waitUntil: 'load'}).catch(() => {});
-            return popup.locator('.header').first().waitFor({timeout: 4000}).then(() => true, () => false);
-        }, {timeout: 20000}).toBe(true).then(() => true, () => false);
-        if (rendered) {
-            return popup;
-        }
-        await popup.close();
-    }
-    throw new Error('popup never rendered');
-}
+/** The popup lists rules for the active tab, so open it over the fixture tab. */
+const openPopup = () => openPopupOver(context, worker, page);
 
 const inverted = () => page.evaluate(
     (sel) => getComputedStyle(document.querySelector(sel)!).filter.includes('invert'), SELECTOR);
@@ -131,4 +114,19 @@ test('rules for other sites are listed only under "all sites"', async () => {
     await expect(popup.locator('.duskwright-saved-rules__row')).toHaveCount(1);
     await popup.locator('.duskwright-saved-rules__scope').click();
     await expect(popup.locator('.duskwright-saved-rules__row')).toHaveCount(2);
+});
+
+test('acting on a rule removed elsewhere says so and drops the stale row', async () => {
+    const id = await saveRule(SELECTOR, url);
+    const popup = await openPopup();
+    const row = popup.locator('.duskwright-saved-rules__row');
+    await expect(row).toHaveCount(1);
+
+    // Removed behind the popup's back (another popup, a sync): the row it rendered is stale.
+    await worker.evaluate((key) => chrome.storage.local.remove(key), `duskwright.rule.${id}`);
+    await row.locator('.duskwright-saved-rules__toggle').click();
+
+    await expect(popup.getByRole('alert')).toHaveText('That rule is no longer stored.');
+    await expect(popup.locator('.duskwright-saved-rules__row')).toHaveCount(0);
+    expect(await storedRules()).toEqual([]);
 });
