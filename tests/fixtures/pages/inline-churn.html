@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Inline-style churn (eviction)</title>
+<style>body{background:#fff;color:#111;font:16px system-ui;margin:0;padding:24px}.row{padding:2px 8px;font:13px ui-monospace}</style></head>
+<body>
+<h1>Inline-style churn</h1>
+<p>The <strong>eviction</strong> case (#68, #88). Nothing moves until a test drives it: <code>churn(n)</code>
+replaces every row and every shadow host <code>n</code> times, and each generation carries colours no earlier
+generation used, so every removed element leaves behind rules nobody references. <code>flood(n)</code> adds
+<code>n</code> elements with distinct colours and removes none, to push the key table past its budget.
+<code>park()</code> and <code>restore()</code> detach a styled element and a shadow host for one task and put them back.</p>
+<div id="list"></div>
+<div id="hosts"></div>
+<div id="flood"></div>
+<div id="parking"><p id="parked" style="color:#0a0a0a">Parked and restored.</p><div id="parked-host"></div></div>
+<script>
+const ROWS = 50;
+const HOSTS = 5;
+const list = document.getElementById('list');
+const hosts = document.getElementById('hosts');
+const flood = document.getElementById('flood');
+let gen = 0;
+let serial = 0;
+
+// A colour no earlier call has produced. Dark on purpose, so a themed result is easy to tell apart.
+function freshColour() {
+  serial++;
+  const n = serial % 0x303030;
+  return '#' + n.toString(16).padStart(6, '0');
+}
+
+function renderGeneration() {
+  gen++;
+  list.replaceChildren();
+  for (let i = 0; i < ROWS; i++) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.setAttribute('style', `color:${freshColour()}`);
+    row.textContent = `gen ${gen} row ${i}`;
+    list.appendChild(row);
+  }
+  hosts.replaceChildren();
+  for (let i = 0; i < HOSTS; i++) {
+    const host = document.createElement('div');
+    const root = host.attachShadow({mode: 'open'});
+    const span = document.createElement('span');
+    span.setAttribute('style', `color:${freshColour()}`);
+    span.textContent = `gen ${gen} host ${i}`;
+    root.appendChild(span);
+    hosts.appendChild(host);
+  }
+}
+
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+window.churn = async (n) => {
+  for (let i = 0; i < n; i++) {
+    renderGeneration();
+    await nextTask();
+  }
+};
+
+window.flood = async (n) => {
+  for (let i = 0; i < n; i++) {
+    const el = document.createElement('span');
+    el.setAttribute('style', `color:${freshColour()}`);
+    el.textContent = '.';
+    flood.appendChild(el);
+  }
+  await nextTask();
+};
+
+window.clearFlood = async () => {
+  flood.replaceChildren();
+  await nextTask();
+};
+
+const parkedHost = document.getElementById('parked-host');
+const parkedRoot = parkedHost.attachShadow({mode: 'open'});
+parkedRoot.innerHTML = '<p id="in-shadow" style="color:#0b0b0b">Inside a parked shadow root.</p>';
+const parking = document.getElementById('parking');
+const parked = document.getElementById('parked');
+
+window.park = async () => {
+  parked.remove();
+  parkedHost.remove();
+  await nextTask();
+};
+
+window.restore = async () => {
+  parking.append(parked, parkedHost);
+  await nextTask();
+};
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-import {InlineRuleEmitter, MAX_FRAGMENT_CHARS} from '../../../src/purity/inline/emitter';
+import {InlineRuleEmitter, MAX_FRAGMENT_CHARS, MAX_LIVE_KEYS} from '../../../src/purity/inline/emitter';
 import type {Themer} from '../../../src/purity/inline/emitter';
 
 import {createTableExpander} from '../../../src/purity/inline/expand';
@@ -665,5 +665,86 @@ describe('themeValue (a legacy attribute themed from a repaired value)', () => {
         e.updateAttribute(el(), 'bgcolor', 'fff', {...BG, themeValue: '#fff'});
         // invert maps #fff -> #111; without themeValue the stub sees `fff` and answers #eee.
         expect(e.buildCSS()).toBe(`[bgcolor="fff"] { ${decl('background-color', '#111')}; }`);
+    });
+});
+
+describe('the key budget (#68, ADR 0012)', () => {
+    // Distinct declarations, one per element, so each element needs a key of its own.
+    const colour = (i: number) => `color:#${i.toString(16).padStart(6, '0')}`;
+
+    it('refuses a new key once the table is full, and counts the refusal', () => {
+        const e = new InlineRuleEmitter(invert, expand, {maxKeys: 3});
+        for (let i = 0; i < 5; i++) {
+            e.update(el(), colour(i));
+        }
+        expect(e.stats().keys).toBe(3);
+        expect(e.stats().overBudget).toBe(2);
+    });
+
+    it('still shares a key that already exists when the table is full', () => {
+        // The budget caps distinct keys, not elements. A full table must keep theming every
+        // element whose declaration it already holds.
+        const e = new InlineRuleEmitter(invert, expand, {maxKeys: 1});
+        e.update(el(), 'color:#333');
+        expect(e.update(el(), 'color:#333')).toHaveLength(1);
+        expect(e.stats().overBudget).toBe(0);
+    });
+
+    it('retries a refused element on its next identical update, once there is room', () => {
+        // The identical-attribute shortcut is a cache. Caching a refusal would leave the element
+        // unthemed for good, even after the elements crowding it out were removed.
+        const e = new InlineRuleEmitter(invert, expand, {maxKeys: 1});
+        const first = el();
+        const second = el();
+        e.update(first, colour(1));
+        expect(e.update(second, colour(2))).toEqual([]);
+
+        e.release(first);
+        expect(e.update(second, colour(2))).toHaveLength(1);
+        expect(e.buildCSS()).toContain(colour(2));
+    });
+
+    it('keeps refcounts right when only part of an attribute fits', () => {
+        const e = new InlineRuleEmitter(invert, expand, {maxKeys: 1});
+        const token = el();
+        expect(e.update(token, 'color:#111;border-color:#222')).toHaveLength(1);
+        expect(e.stats().overBudget).toBe(1);
+        // A retry must not double-count the key the first attempt already took.
+        e.update(token, 'color:#111;border-color:#222');
+        e.release(token);
+        expect(e.stats().keys).toBe(0);
+    });
+
+    it('asks for room before refusing, and uses it if some was freed', () => {
+        const e = new InlineRuleEmitter(invert, expand, {
+            maxKeys: 1,
+            onPressure: () => e.release(stale),
+        });
+        const stale = el();
+        e.update(stale, colour(1));
+        expect(e.update(el(), colour(2))).toHaveLength(1);
+        expect(e.stats().overBudget).toBe(0);
+        expect(e.buildCSS()).not.toContain(colour(1));
+    });
+
+    it('applies to presentational attributes too', () => {
+        const e = new InlineRuleEmitter(invert, expand, {maxKeys: 1});
+        e.updateAttribute(el(), 'bgcolor', '#fff', BG);
+        const late = el();
+        expect(e.updateAttribute(late, 'bgcolor', '#eee', BG)).toBeNull();
+        expect(e.stats().overBudget).toBe(1);
+
+        e.clear();
+        expect(e.stats().overBudget).toBe(0);
+        expect(e.updateAttribute(late, 'bgcolor', '#eee', BG)).not.toBeNull();
+    });
+
+    it('defaults to MAX_LIVE_KEYS', () => {
+        const e = new InlineRuleEmitter(invert, expand);
+        for (let i = 0; i < MAX_LIVE_KEYS + 10; i++) {
+            e.update(el(), colour(i));
+        }
+        expect(e.stats().keys).toBe(MAX_LIVE_KEYS);
+        expect(e.stats().overBudget).toBe(10);
     });
 });

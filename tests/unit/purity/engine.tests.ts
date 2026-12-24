@@ -481,3 +481,143 @@ describe('an invalid ignore selector cannot abort the theming pass', () => {
         expect(asked).toEqual(['.good *']);
     });
 });
+
+describe('eviction (#68, ADR 0012)', () => {
+    it('tracks which elements are registered, so discovery can tell a new one from a known one', () => {
+        const e = makeEngine();
+        const token = {};
+        expect(e.has(token)).toBe(false);
+        e.registerFacts(token, facts({style: 'color:#333'}));
+        expect(e.has(token)).toBe(true);
+        expect(e.stats().elements).toBe(1);
+        e.release(token);
+        expect(e.has(token)).toBe(false);
+        expect(e.stats().elements).toBe(0);
+    });
+
+    it('stops tracking an element once it holds nothing, so a removal it no longer matches cannot pin it', () => {
+        // The tree observer finds removed elements by INLINE_STYLE_SELECTOR. An element whose
+        // last themable attribute was removed no longer matches it, so if the engine still
+        // held it, its removal would never be noticed.
+        const e = makeEngine();
+        const token = {};
+        e.registerFacts(token, facts({style: 'top:4px'}));
+        expect(e.has(token)).toBe(false);
+        e.registerFacts(token, facts({style: 'color:#333'}));
+        expect(e.has(token)).toBe(true);
+        e.registerFacts(token, facts({}));
+        expect(e.has(token)).toBe(false);
+        expect(e.buildCSS()).toBe('');
+    });
+
+    it('keeps tracking an element held only by a deferred count', () => {
+        const e = makeEngine();
+        const token = {};
+        e.registerFacts(token, facts({isSVG: true, isSVGRoot: true, className: 'logo'}));
+        expect(e.has(token)).toBe(true);
+    });
+
+    it('does not track an element the site ignores', () => {
+        const e = makeEngine();
+        e.setIgnoreSelectors(['*']);
+        const token = {};
+        e.registerFacts(token, facts({style: 'color:#333'}));
+        expect(e.has(token)).toBe(false);
+    });
+
+    it('sweeps exactly the elements that are gone, with their rules and deferred counts', () => {
+        const e = makeEngine();
+        const kept = {};
+        const gone = {};
+        e.registerFacts(kept, facts({style: 'color:#111'}));
+        e.registerFacts(gone, facts({style: 'color:#222', isSVG: true, fill: '#fff'}));
+        expect(e.stats().deferred.svgFill).toBe(1);
+
+        expect(e.sweep((token) => token !== gone)).toBe(1);
+        expect(e.has(kept)).toBe(true);
+        expect(e.has(gone)).toBe(false);
+        expect(e.buildCSS()).toContain('color:#111');
+        expect(e.buildCSS()).not.toContain('color:#222');
+        expect(e.stats().deferred.svgFill).toBe(0);
+    });
+
+    it('forgets every element on resetRules, so the next pass rediscovers them', () => {
+        const e = makeEngine();
+        const token = {};
+        e.registerFacts(token, facts({style: 'color:#333'}));
+        e.resetRules();
+        expect(e.has(token)).toBe(false);
+        expect(e.stats().elements).toBe(0);
+    });
+
+    it('stops writing to a detached sheet (#88)', () => {
+        const e = makeEngine();
+        const sheet = {textContent: ''} as HTMLStyleElement;
+        e.attachSheet(sheet);
+        e.detachSheet(sheet);
+        e.registerFacts({}, facts({style: 'color:#333'}));
+        e.commit();
+        expect(sheet.textContent).toBe('');
+    });
+});
+
+describe('the key budget, from the engine (#68, ADR 0012)', () => {
+    const colour = (i: number) => `color:#${i.toString(16).padStart(6, '0')}`;
+
+    it('reports refusals in stats, so crossing the budget is visible rather than silent', () => {
+        const e = new InlineStyleEngine({themer: themeIt, expand: expandIt, isValidSelector: acceptAll, maxKeys: 2});
+        for (let i = 0; i < 4; i++) {
+            e.registerFacts({}, facts({style: colour(i)}));
+        }
+        expect(e.stats().keys).toBe(2);
+        expect(e.stats().overBudget).toBe(2);
+    });
+
+    it('asks the DOM layer to sweep when the table is full, and admits the key if that frees room', () => {
+        const gone = new Set<object>();
+        let sweeps = 0;
+        const e: InlineStyleEngine = new InlineStyleEngine({
+            themer: themeIt,
+            expand: expandIt,
+            isValidSelector: acceptAll,
+            maxKeys: 2,
+            onPressure: () => {
+                sweeps++;
+                e.sweep((token) => !gone.has(token));
+            },
+        });
+        const a = {};
+        const b = {};
+        e.registerFacts(a, facts({style: colour(1)}));
+        e.registerFacts(b, facts({style: colour(2)}));
+        gone.add(a);
+
+        e.registerFacts({}, facts({style: colour(3)}));
+        expect(sweeps).toBe(1);
+        expect(e.stats().overBudget).toBe(0);
+        expect(e.buildCSS()).toContain(colour(3));
+        expect(e.buildCSS()).not.toContain(colour(1));
+    });
+
+    it('spaces pressure sweeps out, so a page pinned at the budget does not pay one per element', () => {
+        // A sweep visits every registered element. Running one on every refusal would make a
+        // page that sits at the budget quadratic in its own size.
+        let sweeps = 0;
+        const e: InlineStyleEngine = new InlineStyleEngine({
+            themer: themeIt,
+            expand: expandIt,
+            isValidSelector: acceptAll,
+            maxKeys: 2,
+            onPressure: () => {
+                sweeps++;
+                e.sweep(() => true);
+            },
+        });
+        for (let i = 0; i < 200; i++) {
+            e.registerFacts({}, facts({style: colour(i)}));
+        }
+        expect(e.stats().overBudget).toBe(198);
+        expect(sweeps).toBeGreaterThanOrEqual(1);
+        expect(sweeps).toBeLessThanOrEqual(4);
+    });
+});

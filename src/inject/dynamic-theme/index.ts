@@ -15,7 +15,7 @@ import {logInfo, logWarn} from '../utils/log';
 import type {AdoptedStyleSheetManager} from './adopted-style-manger';
 import {createAdoptedStyleSheetOverride, canHaveAdoptedStyleSheets} from './adopted-style-manger';
 import {combineFixes, findRelevantFix} from './fixes';
-import {overrideInlineStyle, getInlineOverrideStyle, attachInlineStyleSheet, commitInlineStyles, inlineStyleStats, resetInlineStyleRules, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
+import {overrideInlineStyle, getInlineOverrideStyle, attachInlineStyleSheet, detachInlineStyleSheet, commitInlineStyles, inlineStyleStats, resetInlineStyleRules, watchForInlineStyles, stopWatchingForInlineStyles, INLINE_STYLE_SELECTOR} from './inline-style';
 import {changeMetaThemeColorWhenAvailable, restoreMetaThemeColor} from './meta-theme-color';
 import {modifyBackgroundColor, modifyBorderColor, modifyForegroundColor} from './modify-colors';
 import {getModifiedUserAgentStyle, getModifiedFallbackStyle, cleanModificationCache, getSelectionColor, setFilterSelectorHandler} from './modify-css';
@@ -239,6 +239,19 @@ function createShadowStaticStyleOverrides(root: ShadowRoot) {
     const invertStyle = createOrUpdateStyle('darkreader--invert', root);
     setInversionStyleValue(invertStyle);
     shadowRootsWithOverrides.add(root);
+}
+
+/**
+ * The page discarded this shadow root (#88, ADR 0012): stop writing to its sheet and stop
+ * holding it. Its slots stay in `staticStyleMap`, a WeakMap, so a root the page puts back
+ * reuses them through `createShadowStaticStyleOverrides`.
+ */
+function releaseShadowStaticStyleOverrides(root: ShadowRoot) {
+    const inlineStyle = staticStyleMap.get(root)?.get('darkreader--inline');
+    if (inlineStyle) {
+        detachInlineStyleSheet(inlineStyle);
+    }
+    shadowRootsWithOverrides.delete(root);
 }
 
 function replaceCSSTemplates($cssText: string) {
@@ -482,7 +495,7 @@ function watchForUpdates() {
             forEach(inlineStyleElements, (el: HTMLElement) => overrideInlineStyle(el, theme!, ignoredInlineSelectors, ignoredImageAnalysisSelectors));
             commitInlineStyles();
         }
-    });
+    }, releaseShadowStaticStyleOverrides);
 
     addDOMReadyListener(onDOMReady);
     setupDocumentPiPFontFix();
