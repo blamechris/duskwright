@@ -131,6 +131,15 @@ on the marker, so moving only the matching declarations would leave the rest app
 unconditionally — a silent widening. Such a rule keeps the presence-test fallback, which can
 over- or under-apply but cannot ungate a declaration.
 
+The collapse is also refused when the selector is a list (#92): in `.foo, [data-…] { fill: X }`,
+`.foo` had an unconditional `fill`, and collapsing the whole rule would gate it on a theming it
+never had. The fallback rewrites only the marker alternative.
+
+The collapse assumes the catalog rule carries `!important`. A collapsed rule with an empty
+compound becomes `*`, specificity (0,0,0), and without `!important` the `initial` reset in the
+rule we emit wins and the fix is silently inert. All six catalog rules carry it today; that is
+an observation about the current catalog, not a guarantee about the next sync.
+
 This is also automatically right for the properties we no longer theme at all. Nothing reads
 `--darkreader-inline-bgimage` on an element whose background image we declined to theme — the
 `url()` case — so a fix keyed on it is inert there, which is exactly what upstream's unwritten
