@@ -117,7 +117,11 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
         Object.assign(label.style, {display: 'block', left: `${Math.max(0, rect.left)}px`, top: `${top}px`});
     }
 
+    // The picker acts on the user's own input only; events a page script dispatches are ignored.
     function onMove(e: PointerEvent): void {
+        if (!e.isTrusted) {
+            return;
+        }
         hovered = target(e.clientX, e.clientY);
         render();
     }
@@ -150,6 +154,9 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
     }
 
     function onClick(e: MouseEvent): void {
+        if (!e.isTrusted) {
+            return;
+        }
         swallow(e);
         const clicked = target(e.clientX, e.clientY);
         // A selection widened or narrowed with the keyboard stays while the click lands inside it.
@@ -161,6 +168,9 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
     }
 
     function onKey(e: KeyboardEvent): void {
+        if (!e.isTrusted) {
+            return;
+        }
         if (e.key === 'Escape') {
             swallow(e);
             stop();
@@ -187,6 +197,9 @@ export function startPicker(callbacks: PickerCallbacks): PickerSession {
     }
 
     function onKeyRelease(e: KeyboardEvent): void {
+        if (!e.isTrusted) {
+            return;
+        }
         if (isHandledKey(e)) {
             swallow(e);
         }
