@@ -111,12 +111,12 @@ const MAX_PATTERN_LENGTH = 2048;
 const MAX_EXPECTED_MATCHES = 1000;
 
 /**
- * A pattern must pin the scheme and the host: `http(s)://`, then a host that is literal apart
- * from an optional leading `*.` (and has a dot, or is localhost), ending at a `/`. So `*` and
- * `https://bank.example*` (which also matches `https://bank.example.attacker.test/`) are refused,
- * while `https://*.example.com/*` is allowed.
+ * A pattern must pin the scheme and the host: lower-case `http(s)://`, then a fully literal host
+ * (a dot, or localhost; no `@`) ending at a `/`. `*` in a glob also matches `/`, `?` and `@`, so any
+ * wildcard in or before the host (`*`, `https://bank.example*`, `https://*.example.com/`) could
+ * match another site and is refused; use the `origin` kind for a whole site.
  */
-const PATTERN_HEAD_RE = /^https?:\/\/(?:\*\.)?(?:[^/*?#\s]+\.[^/*?#\s]+|localhost)(?::\d+)?\//i;
+const PATTERN_HEAD_RE = /^https?:\/\/(?:[^/*?#\s@\\]+\.[^/*?#\s@\\]+|localhost)(?::\d+)?\//;
 
 function scopeProblem(scope: Record<string, unknown>): string | null {
     const {kind, value, includeQuery} = scope;

@@ -23,9 +23,10 @@ records every place the implementation differs from that interface.
    rejected; use the `origin` kind for a whole origin). Pattern globs match against the normalized
    URL href (fragment removed) and are not themselves normalized, so `:443` in a pattern never
    matches. Pattern length is capped at 2048 characters. A pattern must also pin the scheme (`http://` or
-   `https://`) and the host, which is literal apart from an optional leading `*.` and has a dot (or is
-   `localhost`), followed by `/`: `*` and `https://bank.example*` are refused because the latter also
-   matches `https://bank.example.attacker.test/`. A wildcard scheme is refused.
+   `https://`) and the host, which is fully literal (has a dot, or is `localhost`; no `@`), followed by `/`. A glob `*` also
+   matches `/`, `?` and `@`, so a wildcard in or before the host could match another site:
+   `*`, `https://bank.example*` and `https://*.example.com/*` are refused (use `origin` for a whole
+   site). Existing stored patterns that fail this become `invalid` and stop applying; they are not deleted.
 5. **`frameUrl`, when present, must be an http(s) URL.**
 6. **`selector` gets a structural check only**: non-empty, at most 4096 characters, no control
    characters, balanced brackets, parentheses and quotes. Whether it is valid CSS is not checked at the
