@@ -249,3 +249,55 @@ test.describe('tier 2 — the legacy presentational attributes', () => {
         expect(fills['#fill-none']).toBe('none');
     });
 });
+
+test('a mode toggle re-themes inline-styled elements without a reload (#86)', async () => {
+    // A structural theme change used to leave every inline rule themed for the previous mode:
+    // the engine skips an element whose attributes have not changed, and that shortcut carried
+    // no theme. Light-mode page chrome over dark-mode cells was the visible result.
+    const context = await launchContext(true);
+    try {
+        let [worker] = context.serviceWorkers();
+        worker ??= await context.waitForEvent('serviceworker');
+        const origin = `chrome-extension://${new URL(worker.url()).host}`;
+        const ui = await context.newPage();
+        type Reply = {data?: {settings?: {theme?: {mode: number}}}} | undefined;
+        const ask = (message: object) => ui.evaluate(
+            (m) => chrome.runtime.sendMessage(m).catch(() => undefined),
+            message,
+        ).catch(() => undefined) as Promise<Reply>;
+        await expect.poll(async () => {
+            await ui.goto(`${origin}/ui/popup/index.html`, {waitUntil: 'load'});
+            return Boolean((await ask({type: 'ui-bg-get-data'}))?.data?.settings);
+        }, {message: 'background never became ready'}).toBe(true);
+
+        const page = await context.newPage();
+        await page.goto(`${servers.pagesOrigin}/dense-inline-styles.html`, {waitUntil: 'load'});
+        const read = () => page.evaluate(() => {
+            const cs = getComputedStyle(document.querySelector('#grid .cell')!);
+            return {backgroundColor: cs.backgroundColor, color: cs.color, body: getComputedStyle(document.body).backgroundColor};
+        });
+        await expect.poll(async () => isDark((await read()).backgroundColor), {message: 'cell never themed dark'}).toBe(true);
+
+        const setMode = async (mode: number) => {
+            await ask({type: 'ui-bg-set-theme', data: {mode}});
+            await expect.poll(async () => (await ask({type: 'ui-bg-get-data'}))?.data?.settings?.theme?.mode).toBe(mode);
+        };
+
+        await setMode(0);
+        // The page chrome follows first; the cells must follow too, not stay dark.
+        await expect.poll(async () => isDark((await read()).body), {message: 'body did not switch to light'}).toBe(false);
+        await expect.poll(async () => {
+            const cell = await read();
+            return !isDark(cell.backgroundColor) && isDark(cell.color);
+        }, {message: 'inline-styled cell kept the dark mode colours after switching to light'}).toBe(true);
+
+        await setMode(1);
+        await expect.poll(async () => {
+            const cell = await read();
+            return isDark(cell.backgroundColor) && !isDark(cell.color);
+        }, {message: 'inline-styled cell did not return to dark after switching back'}).toBe(true);
+        expect(await page.evaluate(() => document.querySelector('#grid .cell')!.getAttribute('style'))).not.toContain('darkreader');
+    } finally {
+        await context.close();
+    }
+});
