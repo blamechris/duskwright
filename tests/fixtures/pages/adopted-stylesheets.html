@@ -13,7 +13,6 @@ document.adoptedStyleSheets.push(sheet);
 // dropped from both. What the harness checks is membership: every sheet the page adopted is
 // still present, and the held reference still holds the same sheets as the live array.
 window.__pageAdoptedRef = document.adoptedStyleSheets;
-window.__pageSheetCount = document.adoptedStyleSheets.length;
 </script>
 </body>
 </html>

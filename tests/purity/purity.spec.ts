@@ -121,13 +121,16 @@ for (const entry of manifest.fixtures) {
             expect(after.stylesheets.documentSheets, 'page-owned stylesheet text changed')
                 .toBe(before.stylesheets.documentSheets);
 
-            // Subset, not equality: §2 permits appending OUR sheet, so extra entries are
-            // fine. Every sheet the page adopted must still be present and unchanged.
-            for (const sheet of before.stylesheets.adopted) {
+            // Multiset subset, not equality: §2 permits appending OUR sheet, so extra entries
+            // are fine. Every sheet the page adopted must still be present and unchanged, as
+            // many times as it was adopted: two sheets with the same text count twice, so
+            // dropping one of them is caught (#97).
+            const countOf = (texts: string[], text: string) => texts.filter((t) => t === text).length;
+            for (const sheet of new Set(before.stylesheets.adopted)) {
                 expect(
-                    after.stylesheets.adopted,
+                    countOf(after.stylesheets.adopted, sheet),
                     'a stylesheet the page adopted was modified or removed',
-                ).toContain(sheet);
+                ).toBeGreaterThanOrEqual(countOf(before.stylesheets.adopted, sheet));
             }
 
             expect(after.html, 'serialized page HTML changed').toBe(before.html);
