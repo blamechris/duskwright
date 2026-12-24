@@ -8,7 +8,8 @@
 replaces every row and every shadow host <code>n</code> times, and each generation carries colours no earlier
 generation used, so every removed element leaves behind rules nobody references. <code>flood(n)</code> adds
 <code>n</code> elements with distinct colours and removes none, to push the key table past its budget.
-<code>park()</code> and <code>restore()</code> detach a styled element and a shadow host for one task and put them back.</p>
+<code>park()</code> and <code>restore()</code> detach a styled element and a shadow host for one task and put them back.
+<code>keepHost()</code> holds on to one host, so its shadow root can still be read after <code>churn</code> discards it.</p>
 <div id="list"></div>
 <div id="hosts"></div>
 <div id="flood"></div>
@@ -58,6 +59,11 @@ window.churn = async (n) => {
     renderGeneration();
     await nextTask();
   }
+};
+
+// Holds one discarded host so a test can still read its shadow root after the page dropped it.
+window.keepHost = () => {
+  window.keptHost = hosts.firstElementChild;
 };
 
 window.flood = async (n) => {

@@ -130,6 +130,9 @@ test('rules for removed elements are dropped, in light DOM and in shadow roots',
         report(`after ${GENERATIONS + 1} generations`, many);
 
         expect(many.documentRules, 'rules for removed elements stayed in the sheet').toBe(LIVE_COLOURS);
+        // Before eviction these 20 generations took about a minute. Generous, so a slow runner
+        // passes; the quadratic shape it guards against misses it by a wide margin.
+        expect(many.ms, 'churn took too long: is every commit rewriting a growing sheet again?').toBeLessThan(30_000);
         // Node counts are reported, not asserted. The inline engine no longer holds a discarded
         // shadow root, but upstream's adopted-sheet manager and style watcher still do; see the
         // follow-up named in ADR 0012.
@@ -147,6 +150,35 @@ test('rules for removed elements are dropped, in light DOM and in shadow roots',
     }
 });
 
+test('a discarded shadow root\'s sheet stops receiving rules (#88)', async () => {
+    // Before, the engine kept every shadow root's sheet it ever attached and rewrote all of
+    // them on every commit. A discarded root's sheet must stay as it was when it was dropped.
+    const context = await launchContext(true);
+    try {
+        const page = await openFixture(context, 'inline-churn.html');
+        await page.evaluate(async () => {
+            await (window as any).churn(1);
+            (window as any).keepHost();
+            await (window as any).churn(2);
+        });
+        await page.waitForTimeout(SETTLE_MS);
+        const result = await page.evaluate(() => {
+            const kept = (window as any).keptHost as Element;
+            const text = Array.from(kept.shadowRoot!.adoptedStyleSheets)
+                .flatMap((sheet) => Array.from(sheet.cssRules).map((rule) => rule.cssText))
+                .join('\n');
+            const liveColour = document.querySelector('#list .row')!.getAttribute('style')!;
+            const ownColour = kept.shadowRoot!.querySelector('span')!.getAttribute('style')!;
+            return {kept: kept.isConnected, hasLiveColour: text.includes(liveColour), hasOwnColour: text.includes(ownColour)};
+        });
+        expect(result.kept, 'the fixture should have discarded the kept host').toBe(false);
+        expect(result.hasOwnColour, 'the kept sheet should still hold the rules it had when dropped').toBe(true);
+        expect(result.hasLiveColour, 'a discarded shadow root still receives every commit').toBe(false);
+    } finally {
+        await context.close();
+    }
+});
+
 test('the key table holds its budget when the page keeps too many declarations alive', async () => {
     const context = await launchContext(true);
     try {
@@ -155,8 +187,8 @@ test('the key table holds its budget when the page keeps too many declarations a
         await page.waitForTimeout(SETTLE_MS);
         const flooded = await measure(context, page);
         report('flooded past the budget', flooded);
-        expect(flooded.documentRules).toBeLessThanOrEqual(MAX_LIVE_KEYS);
-        expect(flooded.documentRules, 'the budget refused everything, not just the overflow').toBeGreaterThan(MAX_LIVE_KEYS / 2);
+        // Exactly full: the 2 parked colours plus as many flooded ones as fit.
+        expect(flooded.documentRules).toBe(MAX_LIVE_KEYS);
 
         await page.evaluate(() => (window as any).clearFlood());
         await page.waitForTimeout(SETTLE_MS);
@@ -199,7 +231,10 @@ test('an element and a shadow host the page detaches and puts back are themed ag
 });
 
 test('virtualized-table: the key count stays bounded across a full scroll', async () => {
-    // #68's acceptance fixture. Each row and cell is replaced on every scroll frame.
+    // #68's acceptance fixture. Each row and cell is replaced on every scroll frame. It passed
+    // before eviction too: its themed declarations are four colours every row shares, and the
+    // 4,009 keys #68 counted were declarations such as `top:…px` that never become rules. The
+    // churn test above is the one that fails without eviction.
     const context = await launchContext(true);
     try {
         const page = await openFixture(context, 'virtualized-table.html');

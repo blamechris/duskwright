@@ -50,7 +50,11 @@ removal, so a re-inserted element would have stayed unthemed for good. That is t
 
 Discovery now asks the engine (`has(element)`) for elements, and `treeObservers.has(root)` for
 shadow roots. Both forget a node when it is released, so a re-inserted node is discovered
-again. This is what makes pruning by `!root.host.isConnected` safe here; on its own it was not.
+again. `has()` reads a `WeakMap` of elements already seen, which is wider than the strong set in
+D4: an element whose style themes nothing, or that the site ignores, is remembered without being
+held, so discovery stays proportional to what is new, as upstream's `WeakSet` was. An element
+left with no inline attribute at all is not remembered, because D1's selector walk could no
+longer find it to forget it. This is what makes pruning by `!root.host.isConnected` safe here; on its own it was not.
 
 ### D3. The inline engine lets go of a discarded shadow root (#88)
 
@@ -65,9 +69,10 @@ A sweep has to find the removed elements, and a `WeakMap` cannot be iterated. A
 `FinalizationRegistry` could release keys when an element is collected, but collection is
 nondeterministic, and the rules would stay until the collector ran. So the engine holds a
 `Set` of registered elements. This is only safe because every way an element leaves the page
-reaches `release()`: D1's observer path, the sweep, or `resetRules()`. An element that holds no
-rule and no deferred count is not kept at all, because once its last themable attribute is gone
-D1's selector walk would no longer find it.
+reaches `release()`: D1's observer path, the sweep, or `resetRules()`. A removal the observer
+misses (a deferred huge batch, say) is pinned at most until the next sweep. An element that
+holds no rule and no deferred count is not kept at all, because once its last themable
+attribute is gone D1's selector walk would no longer find it.
 
 ### D5. The budget is 2,048 observed keys, shared by every sheet
 
@@ -93,10 +98,14 @@ more. That keeps the cost amortized for a page pinned at the budget.
 If there is still no room, the new key is refused:
 
 - Keys that already exist are still shared. The budget caps distinct keys, not elements.
-- A refused element is not cached as handled. Its next registration tries again, so it is
-  themed once there is room.
-- Each refusal is counted in `stats().overBudget`. Debug builds log the stats after each render
-  pass (#87), and `stats().elements` reports how many elements are registered.
+- A refused element is not cached as handled, so its next registration tries again: an
+  attribute change, a re-insertion, or a theme change's full pass. Nothing re-registers it just
+  because room was freed elsewhere, so a refused element that the page never touches again
+  stays unthemed until one of those happens.
+- Each refusal is counted in `stats().overBudget`. Debug builds warn once, from the commit path,
+  the first time the count goes above zero, and log the stats after each full render pass
+  (#87). `stats().elements` reports how many elements are held. The counter counts attempts,
+  so retries inflate it, and a theme reset zeroes it along with the table.
 
 The policy is first come, first served. The alternative, evicting a live key to admit a new one
 (least recently used), un-themes one visible element to theme another. That is no better for the
@@ -104,9 +113,10 @@ user, and it churns the sheet on every frame of a page that sits at the budget.
 
 ### D7. The tier-4 container filter is not part of this change
 
-#68 asks that crossing the budget escalate the region rather than degrade silently. Refusing
-silently is ruled out: D6 counts every refusal. The tier-4 filter itself is not built here, for
-two reasons ADR 0004 already records:
+#68 asks that crossing the budget escalate the region rather than degrade silently. This change
+delivers only the counting half: D6 counts every refusal, but outside debug builds nothing acts
+on the count yet. The tier-4 filter itself is not built here, for two reasons ADR 0004 already
+records:
 
 - **Open question 2** (what a user sees when a region escalates) is a product decision for the
   maintainer.

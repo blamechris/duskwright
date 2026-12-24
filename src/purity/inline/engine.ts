@@ -167,6 +167,12 @@ export function normalizeColorAttr(value: string): string {
     return value;
 }
 
+/** Whether the element carries any attribute the tier-1 or tier-2 rules read. */
+function hasInlineAttributes(facts: ElementFacts): boolean {
+    return facts.style !== null || facts.bgcolor !== null || facts.color !== null ||
+        facts.stopColor !== null || facts.fill !== null || facts.stroke !== null;
+}
+
 /** See `DeferredCounts.asyncImage`. */
 function isDeferredImage(property: string, value: string): boolean {
     return (property === 'background-image' || property === 'list-style-image') && value.includes('url(');
@@ -291,6 +297,13 @@ export class InlineStyleEngine {
      * stayed here it would be pinned until the next sweep.
      */
     private readonly live = new Set<object>();
+    /**
+     * Elements discovery has already handed us, stamped with `epoch` (a WeakMap cannot be
+     * cleared). Wider than `live`: an element whose inline style themes nothing, or that the
+     * site ignores, is seen but holds nothing, and discovery must not register it again on every
+     * insertion of an ancestor. Weak, so it pins nothing. Forgotten on `release()`.
+     */
+    private readonly seen = new WeakMap<object, number>();
     /** The element `registerFacts` is working on; a pressure sweep must not release it. */
     private registering: object | null = null;
     private registrationsSinceSweep = Number.POSITIVE_INFINITY;
@@ -371,11 +384,11 @@ export class InlineStyleEngine {
     }
 
     /**
-     * Whether this element is registered and holds something. Discovery uses it to skip
-     * elements it already has; one that holds nothing is cheap to register again.
+     * Whether discovery has already handed us this element and it has not been released since.
+     * Discovery uses it to skip elements it already has.
      */
     has(token: object): boolean {
-        return this.live.has(token);
+        return this.seen.get(token) === this.epoch;
     }
 
     /**
@@ -413,6 +426,7 @@ export class InlineStyleEngine {
             // emitting it is pure waste. Release rather than skip: an element can be moved
             // into an ignored region after it was registered.
             this.release(element);
+            this.seen.set(element, this.epoch);
             return;
         }
         this.registerFacts(element, readElementFacts(element));
@@ -429,6 +443,7 @@ export class InlineStyleEngine {
     registerFacts(token: object, facts: ElementFacts): void {
         if (this.ignoreEverything) {
             this.release(token);
+            this.seen.set(token, this.epoch);
             return;
         }
         this.live.add(token);
@@ -450,11 +465,20 @@ export class InlineStyleEngine {
         if (svgFill === 0 && svgInvert === 0 && !this.emitter.holds(token)) {
             this.live.delete(token);
         }
+        // An element with no inline attribute left is not remembered as seen: the tree observer
+        // could no longer find it by selector to forget it, so if it gained an attribute while
+        // detached and came back, discovery would skip it.
+        if (hasInlineAttributes(facts)) {
+            this.seen.set(token, this.epoch);
+        } else {
+            this.seen.delete(token);
+        }
     }
 
     /** Drop every rule this element referenced. `object` because the token identifies it. */
     release(token: object): void {
         this.live.delete(token);
+        this.seen.delete(token);
         this.emitter.release(token);
         this.setDeferred(token, 0, 0);
     }
@@ -518,7 +542,8 @@ export class InlineStyleEngine {
         this.emitter.clear();
         this.deferred = {svgFill: 0, svgInvert: 0, asyncImage: 0};
         this.epoch++;
-        // Every element is forgotten with its rules, so discovery treats each as new again.
+        // Every element is forgotten with its rules, so discovery treats each as new again. The
+        // epoch bump above does the same for `seen`.
         this.live.clear();
         this.registrationsSinceSweep = Number.POSITIVE_INFINITY;
     }

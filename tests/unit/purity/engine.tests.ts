@@ -495,34 +495,54 @@ describe('eviction (#68, ADR 0012)', () => {
         expect(e.stats().elements).toBe(0);
     });
 
-    it('stops tracking an element once it holds nothing, so a removal it no longer matches cannot pin it', () => {
+    it('holds strongly only the elements that hold something, so a removal it no longer matches cannot pin one', () => {
         // The tree observer finds removed elements by INLINE_STYLE_SELECTOR. An element whose
         // last themable attribute was removed no longer matches it, so if the engine still
         // held it, its removal would never be noticed.
         const e = makeEngine();
         const token = {};
         e.registerFacts(token, facts({style: 'top:4px'}));
-        expect(e.has(token)).toBe(false);
+        expect(e.stats().elements).toBe(0);
         e.registerFacts(token, facts({style: 'color:#333'}));
+        expect(e.stats().elements).toBe(1);
+        e.registerFacts(token, facts({}));
+        expect(e.stats().elements).toBe(0);
+        expect(e.buildCSS()).toBe('');
+    });
+
+    it('remembers an element whose style themes nothing, so discovery does not register it again', () => {
+        // Most inline styles theme nothing (`top`, `display`, `var()`). Re-registering every
+        // one of them each time an ancestor is inserted is the cost upstream's WeakSet avoided.
+        const e = makeEngine();
+        const token = {};
+        e.registerFacts(token, facts({style: 'top:4px'}));
         expect(e.has(token)).toBe(true);
+        e.release(token);
+        expect(e.has(token)).toBe(false);
+    });
+
+    it('forgets an element with no inline attribute left, so one that gains one later is found again', () => {
+        const e = makeEngine();
+        const token = {};
+        e.registerFacts(token, facts({style: 'color:#333'}));
         e.registerFacts(token, facts({}));
         expect(e.has(token)).toBe(false);
-        expect(e.buildCSS()).toBe('');
     });
 
     it('keeps tracking an element held only by a deferred count', () => {
         const e = makeEngine();
         const token = {};
         e.registerFacts(token, facts({isSVG: true, isSVGRoot: true, className: 'logo'}));
-        expect(e.has(token)).toBe(true);
+        expect(e.stats().elements).toBe(1);
     });
 
-    it('does not track an element the site ignores', () => {
+    it('remembers an element the site ignores without holding it', () => {
         const e = makeEngine();
         e.setIgnoreSelectors(['*']);
         const token = {};
         e.registerFacts(token, facts({style: 'color:#333'}));
-        expect(e.has(token)).toBe(false);
+        expect(e.has(token)).toBe(true);
+        expect(e.stats().elements).toBe(0);
     });
 
     it('sweeps exactly the elements that are gone, with their rules and deferred counts', () => {
@@ -597,6 +617,24 @@ describe('the key budget, from the engine (#68, ADR 0012)', () => {
         expect(e.stats().overBudget).toBe(0);
         expect(e.buildCSS()).toContain(colour(3));
         expect(e.buildCSS()).not.toContain(colour(1));
+    });
+
+    it('never lets a pressure sweep release the element being registered', () => {
+        const e: InlineStyleEngine = new InlineStyleEngine({
+            themer: themeIt,
+            expand: expandIt,
+            isValidSelector: acceptAll,
+            maxKeys: 1,
+            onPressure: () => e.sweep(() => false),
+        });
+        const first = {};
+        const second = {};
+        e.registerFacts(first, facts({style: colour(1)}));
+        e.registerFacts(second, facts({style: colour(2)}));
+        // The sweep rejected everything, but only `first` was free to go.
+        expect(e.has(first)).toBe(false);
+        expect(e.has(second)).toBe(true);
+        expect(e.buildCSS()).toContain(colour(2));
     });
 
     it('spaces pressure sweeps out, so a page pinned at the budget does not pay one per element', () => {

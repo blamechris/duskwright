@@ -34,6 +34,7 @@ import {isShadowDomSupported} from '../../utils/platform';
 import {throttle} from '../../utils/throttle';
 import {getDuration} from '../../utils/time';
 import {iterateShadowHosts, createOptimizedTreeObserver} from '../utils/dom';
+import {logWarn} from '../utils/log';
 import {InlineStyleEngine} from '../../purity/inline/engine';
 import type {TextSink} from '../../purity/owned-sheet';
 import type {InlineEngineStats} from '../../purity/inline/engine';
@@ -139,9 +140,23 @@ export function resetInlineStyleRules(): void {
     inlineEngine().resetRules();
 }
 
-/** Write pending rules into every attached sheet. Cheap when nothing changed. */
+let budgetReported = false;
+
+/**
+ * Write pending rules into every attached sheet. Cheap when nothing changed.
+ *
+ * Also the one place that notices the key budget being crossed (ADR 0012 D6), so the crossing
+ * is reported when it happens, not only at the next full render pass.
+ */
 export function commitInlineStyles(): void {
     inlineEngine().commit();
+    if (!budgetReported) {
+        const stats = inlineEngine().stats();
+        if (stats.overBudget > 0) {
+            budgetReported = true;
+            logWarn('Inline key budget crossed; new inline declarations are not themed (ADR 0012)', stats);
+        }
+    }
 }
 
 /** Theming this build cannot express, counted so the gap stays visible. */
@@ -149,7 +164,7 @@ export function inlineStyleStats(): InlineEngineStats {
     return inlineEngine().stats();
 }
 
-const commitInlineStylesThrottled = throttle(() => inlineEngine().commit());
+const commitInlineStylesThrottled = throttle(commitInlineStyles);
 
 /**
  * Everything the engine can hold for a removed node (ADR 0012): the inline-styled elements, and
@@ -343,6 +358,7 @@ export function stopWatchingForInlineStyles(): void {
     treeObservers.clear();
     attrObservers.clear();
     onShadowRootRemoved = null;
+    budgetReported = false;
     commitInlineStylesThrottled.cancel();
     inlineEngine().clear();
 }
