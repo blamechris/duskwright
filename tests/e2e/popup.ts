@@ -15,10 +15,16 @@ const RENDER_WAIT_MS = 4_000;
  * so it is reloaded until its header appears. Under load a popup window sometimes never
  * renders at all; such a window is closed and a fresh one opened, up to three times.
  *
- * Each window gets 10 s to open and about 20 s to render (a reload and a render wait can overrun
- * the poll by up to 8 s). Worst case is under 90 s, so callers need a test timeout above the 60 s default (see
- * `POPUP_SPEC_TIMEOUT_MS`).
+ * Each window gets 10 s to open and 20 s to render; a reload and a render wait in flight at the
+ * deadline can add up to 8 s. Worst case is about 3 x 38 s = 114 s, so callers need a test
+ * timeout well above the 60 s default (see `POPUP_SPEC_TIMEOUT_MS`).
  */
+const isPopup = (page: Page) => page.url().includes('/ui/popup/');
+
+async function closePopups(context: BrowserContext): Promise<void> {
+    await Promise.all(context.pages().filter(isPopup).map((page) => page.close().catch(() => {})));
+}
+
 export async function openPopup(context: BrowserContext, worker: Worker, tab: Page): Promise<Page> {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
         await tab.bringToFront();
@@ -28,6 +34,8 @@ export async function openPopup(context: BrowserContext, worker: Worker, tab: Pa
         });
         const popup = await popupPromise;
         if (popup === null) {
+            // A window that opens late must not be taken for the next attempt's.
+            await closePopups(context);
             continue;
         }
         const rendered = await expect.poll(async () => {
@@ -43,5 +51,5 @@ export async function openPopup(context: BrowserContext, worker: Worker, tab: Pa
     throw new Error(`popup never rendered after ${ATTEMPTS} windows`);
 }
 
-/** Test timeout for a spec that opens the popup: the default 60 s plus the popup's worst case. */
-export const POPUP_SPEC_TIMEOUT_MS = 120_000;
+/** Test timeout for a spec that opens the popup: its worst case, plus room for the test's own steps. */
+export const POPUP_SPEC_TIMEOUT_MS = 180_000;
