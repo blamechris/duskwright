@@ -51,10 +51,14 @@ removal, so a re-inserted element would have stayed unthemed for good. That is t
 Discovery now asks the engine (`has(element)`) for elements, and `treeObservers.has(root)` for
 shadow roots. Both forget a node when it is released, so a re-inserted node is discovered
 again. `has()` reads a `WeakMap` of elements already seen, which is wider than the strong set in
-D4: an element whose style themes nothing, or that the site ignores, is remembered without being
-held, so discovery stays proportional to what is new, as upstream's `WeakSet` was. An element
+D4: an element whose style themes nothing is remembered without being held, so discovery stays
+proportional to what is new, as upstream's `WeakSet` was. An element a site's
+`ignoreInlineStyle` selector matches is not remembered, and costs one `matches()` per selector
+each time discovery meets it again. An element
 left with no inline attribute at all is not remembered, because D1's selector walk could no
-longer find it to forget it. This is what makes pruning by `!root.host.isConnected` safe here; on its own it was not.
+longer find it to forget it. Every sweep forgets all seen elements, because a sweep can only
+release the ones it holds; the cost is one idempotent re-registration per element on its next
+discovery. This is what makes pruning by `!root.host.isConnected` safe here; on its own it was not.
 
 ### D3. The inline engine lets go of a discarded shadow root (#88)
 

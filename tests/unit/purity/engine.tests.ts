@@ -536,6 +536,26 @@ describe('eviction (#68, ADR 0012)', () => {
         expect(e.stats().elements).toBe(1);
     });
 
+    it('forgets every seen element on a sweep, since a sweep can only release the ones it holds', () => {
+        // An element whose style themes nothing is seen but not held. Removed in a batch too
+        // big to diff, only the sweep runs; if it stayed "seen", discovery would skip it when
+        // the page put it back, even with a themable style by then.
+        const e = makeEngine();
+        const token = {};
+        e.registerFacts(token, facts({style: 'top:4px'}));
+        e.sweep(() => true);
+        expect(e.has(token)).toBe(false);
+    });
+
+    it('forgets an ignored element with no inline attribute left', () => {
+        const e = makeEngine();
+        e.setIgnoreSelectors(['*']);
+        const token = {};
+        e.registerFacts(token, facts({style: 'color:#333'}));
+        e.registerFacts(token, facts({}));
+        expect(e.has(token)).toBe(false);
+    });
+
     it('remembers an element the site ignores without holding it', () => {
         const e = makeEngine();
         e.setIgnoreSelectors(['*']);
@@ -554,7 +574,7 @@ describe('eviction (#68, ADR 0012)', () => {
         expect(e.stats().deferred.svgFill).toBe(1);
 
         expect(e.sweep((token) => token !== gone)).toBe(1);
-        expect(e.has(kept)).toBe(true);
+        expect(e.stats().elements).toBe(1);
         expect(e.has(gone)).toBe(false);
         expect(e.buildCSS()).toContain('color:#111');
         expect(e.buildCSS()).not.toContain('color:#222');
@@ -631,9 +651,11 @@ describe('the key budget, from the engine (#68, ADR 0012)', () => {
         const second = {};
         e.registerFacts(first, facts({style: colour(1)}));
         e.registerFacts(second, facts({style: colour(2)}));
-        // The sweep rejected everything, but only `first` was free to go.
+        // The sweep rejected everything, but only `first` was free to go. `elements` is the
+        // check that bites: without the guard, `second` keeps its rule but drops out of the
+        // strong set, so no later sweep or removal could ever release it.
+        expect(e.stats().elements).toBe(1);
         expect(e.has(first)).toBe(false);
-        expect(e.has(second)).toBe(true);
         expect(e.buildCSS()).toContain(colour(2));
     });
 

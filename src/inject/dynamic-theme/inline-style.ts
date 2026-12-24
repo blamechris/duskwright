@@ -132,15 +132,18 @@ export function detachInlineStyleSheet(style: TextSink): void {
     inlineEngine().detachSheet(style);
 }
 
+/** Whether the first crossing of the key budget has been reported (ADR 0012 D6). */
+let budgetReported = false;
+
 /**
  * Drop every inline rule so the next registration pass re-themes each element (#86). Called on a
  * structural theme change, such as a mode toggle; the attached sheets are kept.
  */
 export function resetInlineStyleRules(): void {
     inlineEngine().resetRules();
+    // The refusal count starts again from zero, so a crossing after the reset is reported too.
+    budgetReported = false;
 }
-
-let budgetReported = false;
 
 /**
  * Write pending rules into every attached sheet. Cheap when nothing changed.

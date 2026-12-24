@@ -304,6 +304,13 @@ export class InlineStyleEngine {
      * insertion of an ancestor. Weak, so it pins nothing. Forgotten on `release()`.
      */
     private readonly seen = new WeakMap<object, number>();
+    /**
+     * Stamp for `seen`. Bumped by `resetRules()` and by every sweep: a sweep can only release the
+     * elements it holds strongly, so an element that was merely seen and then removed in a batch
+     * too big to diff would otherwise stay "seen" and be skipped if the page put it back.
+     * Forgetting everyone costs one idempotent re-registration per element on its next discovery.
+     */
+    private seenEpoch = 0;
     /** The element `registerFacts` is working on; a pressure sweep must not release it. */
     private registering: object | null = null;
     private registrationsSinceSweep = Number.POSITIVE_INFINITY;
@@ -388,7 +395,7 @@ export class InlineStyleEngine {
      * Discovery uses it to skip elements it already has.
      */
     has(token: object): boolean {
-        return this.seen.get(token) === this.epoch;
+        return this.seen.get(token) === this.seenEpoch;
     }
 
     /**
@@ -400,6 +407,7 @@ export class InlineStyleEngine {
      */
     sweep(isLive: (token: object) => boolean): number {
         this.registrationsSinceSweep = 0;
+        this.seenEpoch++;
         let released = 0;
         for (const token of this.live) {
             if (token !== this.registering && !isLive(token)) {
@@ -425,8 +433,9 @@ export class InlineStyleEngine {
             // The rule for an ignored element carries a `:not()` excluding it anyway, so
             // emitting it is pure waste. Release rather than skip: an element can be moved
             // into an ignored region after it was registered.
+            // Not remembered as seen: whether it still carries an inline attribute is not read
+            // here, and remembering one that has none would let discovery skip it for good.
             this.release(element);
-            this.seen.set(element, this.epoch);
             return;
         }
         this.registerFacts(element, readElementFacts(element));
@@ -443,7 +452,7 @@ export class InlineStyleEngine {
     registerFacts(token: object, facts: ElementFacts): void {
         if (this.ignoreEverything) {
             this.release(token);
-            this.seen.set(token, this.epoch);
+            this.markSeen(token, facts);
             return;
         }
         this.live.add(token);
@@ -465,11 +474,17 @@ export class InlineStyleEngine {
         if (svgFill === 0 && svgInvert === 0 && !this.emitter.holds(token)) {
             this.live.delete(token);
         }
-        // An element with no inline attribute left is not remembered as seen: the tree observer
-        // could no longer find it by selector to forget it, so if it gained an attribute while
-        // detached and came back, discovery would skip it.
+        this.markSeen(token, facts);
+    }
+
+    /**
+     * Remember an element for discovery, unless it has no inline attribute left: the tree
+     * observer could then no longer find it by selector to forget it, so if it gained one while
+     * detached and came back, discovery would skip it.
+     */
+    private markSeen(token: object, facts: ElementFacts): void {
         if (hasInlineAttributes(facts)) {
-            this.seen.set(token, this.epoch);
+            this.seen.set(token, this.seenEpoch);
         } else {
             this.seen.delete(token);
         }
@@ -542,9 +557,9 @@ export class InlineStyleEngine {
         this.emitter.clear();
         this.deferred = {svgFill: 0, svgInvert: 0, asyncImage: 0};
         this.epoch++;
-        // Every element is forgotten with its rules, so discovery treats each as new again. The
-        // epoch bump above does the same for `seen`.
+        // Every element is forgotten with its rules, so discovery treats each as new again.
         this.live.clear();
+        this.seenEpoch++;
         this.registrationsSinceSweep = Number.POSITIVE_INFINITY;
     }
 
