@@ -107,6 +107,16 @@ function selectorProblem(selector: string): string | null {
 }
 
 const MAX_PATTERN_LENGTH = 2048;
+/** A page that really has this many matches is not something the over-match check can guard. */
+const MAX_EXPECTED_MATCHES = 1000;
+
+/**
+ * A pattern must pin the scheme and the host: lower-case `http(s)://`, then a fully literal host
+ * (a dot, or localhost; no `@`) ending at a `/`. `*` in a glob also matches `/`, `?` and `@`, so any
+ * wildcard in or before the host (`*`, `https://bank.example*`, `https://*.example.com/`) could
+ * match another site and is refused; use the `origin` kind for a whole site.
+ */
+const PATTERN_HEAD_RE = /^https?:\/\/(?:[^/*?#\s@\\]+\.[^/*?#\s@\\]+|localhost)(?::\d+)?\//;
 
 function scopeProblem(scope: Record<string, unknown>): string | null {
     const {kind, value, includeQuery} = scope;
@@ -123,7 +133,10 @@ function scopeProblem(scope: Record<string, unknown>): string | null {
         if (value.length > MAX_PATTERN_LENGTH) {
             return `scope.value for pattern must be at most ${MAX_PATTERN_LENGTH} characters`;
         }
-        return value.trim() === '' ? 'scope.value must be a non-empty string' : null;
+        if (value.trim() === '') {
+            return 'scope.value must be a non-empty string';
+        }
+        return PATTERN_HEAD_RE.test(value) ? null : 'scope.value for pattern must start with a literal http(s) scheme and host, followed by /';
     }
     const url = parseHttpUrl(value);
     if (!url) {
@@ -196,6 +209,9 @@ export function validateRule(x: unknown): ValidationResult {
     }
     if (typeof meta.expectedMatches !== 'number' || !Number.isInteger(meta.expectedMatches) || meta.expectedMatches < 1) {
         return fail('selectorMeta.expectedMatches must be an integer of at least 1');
+    }
+    if (meta.expectedMatches > MAX_EXPECTED_MATCHES) {
+        return fail(`selectorMeta.expectedMatches must be at most ${MAX_EXPECTED_MATCHES}`);
     }
     if (typeof x.treatment !== 'string' || !TREATMENTS.includes(x.treatment)) {
         return fail('treatment must be one of invert, recolor, background-only, exclude');
