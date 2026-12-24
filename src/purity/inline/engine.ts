@@ -36,9 +36,8 @@ export type InlineThemer = (property: string, value: string) => string | null | 
  *
  * `svgFill` and `svgInvert` are a **gauge of registered elements** (#87): an element counts once
  * however often the discovery pass re-visits it, stops counting when it is released or no
- * longer needs the work, and is forgotten on `resetRules()`. Nothing releases an element the
- * page REMOVES, so a removed element keeps counting until the next reset, exactly as its rules
- * stay in the sheet (eviction is #68). `asyncImage` counts declarations
+ * longer needs the work, and is forgotten on `resetRules()`. An element the page removes is
+ * released with its rules (ADR 0012), so it stops counting too. `asyncImage` counts declarations
  * refused (or answered asynchronously) when their rule was first built, so it is per distinct
  * declaration, not per element.
  *
@@ -73,6 +72,8 @@ export interface DeferredCounts {
 
 export interface InlineEngineStats extends EmitterStats {
     deferred: DeferredCounts;
+    /** Registered elements holding a rule or a deferred count (ADR 0012). Removals are released. */
+    elements: number;
 }
 
 export interface InlineEngineOptions {
@@ -80,7 +81,19 @@ export interface InlineEngineOptions {
     expand: Expander;
     /** Used to drop catalog ignore-selectors the CSS parser rejects. See `ignore.ts`. */
     isValidSelector: SelectorValidator;
+    /** The key budget. Defaults to `MAX_LIVE_KEYS`; see ADR 0012. */
+    maxKeys?: number;
+    /**
+     * Release whatever is gone, usually by calling `sweep()`. Run when the key table is full,
+     * at most once per `MIN_SWEEP_SPACING` registrations, or a quarter of the registered
+     * elements if that is more, so a page pinned at the budget does not pay a full sweep per
+     * element.
+     */
+    onPressure?: () => void;
 }
+
+/** See `InlineEngineOptions.onPressure`. */
+export const MIN_SWEEP_SPACING = 64;
 
 // ---------------------------------------------------------------------------------------------
 // The decision layer. Pure — no DOM, no emitter, no theme.
@@ -152,6 +165,12 @@ export function normalizeColorAttr(value: string): string {
         return `#${hex}00`;
     }
     return value;
+}
+
+/** Whether the element carries any attribute the tier-1 or tier-2 rules read. */
+function hasInlineAttributes(facts: ElementFacts): boolean {
+    return facts.style !== null || facts.bgcolor !== null || facts.color !== null ||
+        facts.stopColor !== null || facts.fill !== null || facts.stroke !== null;
 }
 
 /** See `DeferredCounts.asyncImage`. */
@@ -267,9 +286,39 @@ export class InlineStyleEngine {
      */
     private readonly deferredByElement = new WeakMap<object, {epoch: number; svgFill: number; svgInvert: number}>();
     private epoch = 0;
+    /**
+     * Every registered element that holds a rule or a deferred count (ADR 0012). Strong on
+     * purpose: a sweep has to find the elements the page removed, and a WeakMap cannot be
+     * iterated. Each removal reaches `release()` through the tree observer, or a sweep, so
+     * nothing stays here after the page drops it.
+     *
+     * An element that holds nothing is left out. The tree observer finds removed elements by
+     * selector, and one whose last themable attribute is gone would no longer match it; if it
+     * stayed here it would be pinned until the next sweep.
+     */
+    private readonly live = new Set<object>();
+    /**
+     * Elements discovery has already handed us, stamped with `epoch` (a WeakMap cannot be
+     * cleared). Wider than `live`: an element whose inline style themes nothing, or that the
+     * site ignores, is seen but holds nothing, and discovery must not register it again on every
+     * insertion of an ancestor. Weak, so it pins nothing. Forgotten on `release()`.
+     */
+    private readonly seen = new WeakMap<object, number>();
+    /**
+     * Stamp for `seen`. Bumped by `resetRules()` and by every sweep: a sweep can only release the
+     * elements it holds strongly, so an element that was merely seen and then removed in a batch
+     * too big to diff would otherwise stay "seen" and be skipped if the page put it back.
+     * Forgetting everyone costs one idempotent re-registration per element on its next discovery.
+     */
+    private seenEpoch = 0;
+    /** The element `registerFacts` is working on; a pressure sweep must not release it. */
+    private registering: object | null = null;
+    private registrationsSinceSweep = Number.POSITIVE_INFINITY;
+    private readonly onPressure: (() => void) | undefined;
 
-    constructor({themer, expand, isValidSelector}: InlineEngineOptions) {
+    constructor({themer, expand, isValidSelector, maxKeys, onPressure}: InlineEngineOptions) {
         this.isValidSelector = isValidSelector;
+        this.onPressure = onPressure;
         this.emitter = new InlineRuleEmitter((property, value) => {
             if (isDeferredImage(property, value)) {
                 // Refused BEFORE the themer runs. Asking for it starts a real image load and
@@ -289,7 +338,20 @@ export class InlineStyleEngine {
                 this.deferred.asyncImage++;
             }
             return null;
-        }, expand);
+        }, expand, {maxKeys, onPressure: () => this.relievePressure()});
+    }
+
+    /** See `InlineEngineOptions.onPressure`. */
+    private relievePressure(): void {
+        if (!this.onPressure) {
+            return;
+        }
+        const spacing = Math.max(MIN_SWEEP_SPACING, this.live.size >> 2);
+        if (this.registrationsSinceSweep < spacing) {
+            return;
+        }
+        this.registrationsSinceSweep = 0;
+        this.onPressure();
     }
 
     /**
@@ -323,8 +385,37 @@ export class InlineStyleEngine {
         style.textContent = this.emitter.buildCSS();
     }
 
+    /** Stop writing to a sheet, for a shadow root the page has discarded (#88). */
     detachSheet(style: TextSink): void {
         this.sheets.delete(style);
+    }
+
+    /**
+     * Whether discovery has already handed us this element and it has not been released since.
+     * Discovery uses it to skip elements it already has.
+     */
+    has(token: object): boolean {
+        return this.seen.get(token) === this.seenEpoch;
+    }
+
+    /**
+     * Release every registered element `isLive` rejects, with its rules and deferred counts.
+     * Returns how many were released.
+     *
+     * The tree observer releases removals one by one; this is the backstop for removals it
+     * does not report one by one, such as a mutation batch too big to diff (ADR 0012).
+     */
+    sweep(isLive: (token: object) => boolean): number {
+        this.registrationsSinceSweep = 0;
+        this.seenEpoch++;
+        let released = 0;
+        for (const token of this.live) {
+            if (token !== this.registering && !isLive(token)) {
+                this.release(token);
+                released++;
+            }
+        }
+        return released;
     }
 
     /**
@@ -342,6 +433,8 @@ export class InlineStyleEngine {
             // The rule for an ignored element carries a `:not()` excluding it anyway, so
             // emitting it is pure waste. Release rather than skip: an element can be moved
             // into an ignored region after it was registered.
+            // Not remembered as seen: whether it still carries an inline attribute is not read
+            // here, and remembering one that has none would let discovery skip it for good.
             this.release(element);
             return;
         }
@@ -359,21 +452,48 @@ export class InlineStyleEngine {
     registerFacts(token: object, facts: ElementFacts): void {
         if (this.ignoreEverything) {
             this.release(token);
+            this.markSeen(token, facts);
             return;
         }
-        // Tier 1 FIRST. `update()` releases this element's declaration keys, and the tier-2
-        // registrations below must not be swept up in that release.
-        this.emitter.update(token, facts.style);
-        for (const {attrName, attrValue, spec} of attributeRegistrations(facts)) {
-            this.emitter.updateAttribute(token, attrName, attrValue, spec);
+        this.live.add(token);
+        this.registrationsSinceSweep++;
+        this.registering = token;
+        try {
+            // Tier 1 FIRST. `update()` releases this element's declaration keys, and the tier-2
+            // registrations below must not be swept up in that release.
+            this.emitter.update(token, facts.style);
+            for (const {attrName, attrValue, spec} of attributeRegistrations(facts)) {
+                this.emitter.updateAttribute(token, attrName, attrValue, spec);
+            }
+        } finally {
+            this.registering = null;
         }
 
         const {svgFill, svgInvert} = deferredWork(facts);
         this.setDeferred(token, svgFill, svgInvert);
+        if (svgFill === 0 && svgInvert === 0 && !this.emitter.holds(token)) {
+            this.live.delete(token);
+        }
+        this.markSeen(token, facts);
+    }
+
+    /**
+     * Remember an element for discovery, unless it has no inline attribute left: the tree
+     * observer could then no longer find it by selector to forget it, so if it gained one while
+     * detached and came back, discovery would skip it.
+     */
+    private markSeen(token: object, facts: ElementFacts): void {
+        if (hasInlineAttributes(facts)) {
+            this.seen.set(token, this.seenEpoch);
+        } else {
+            this.seen.delete(token);
+        }
     }
 
     /** Drop every rule this element referenced. `object` because the token identifies it. */
     release(token: object): void {
+        this.live.delete(token);
+        this.seen.delete(token);
         this.emitter.release(token);
         this.setDeferred(token, 0, 0);
     }
@@ -416,7 +536,7 @@ export class InlineStyleEngine {
     }
 
     stats(): InlineEngineStats {
-        return {...this.emitter.stats(), deferred: {...this.deferred}};
+        return {...this.emitter.stats(), deferred: {...this.deferred}, elements: this.live.size};
     }
 
     clear(): void {
@@ -437,6 +557,10 @@ export class InlineStyleEngine {
         this.emitter.clear();
         this.deferred = {svgFill: 0, svgInvert: 0, asyncImage: 0};
         this.epoch++;
+        // Every element is forgotten with its rules, so discovery treats each as new again.
+        this.live.clear();
+        this.seenEpoch++;
+        this.registrationsSinceSweep = Number.POSITIVE_INFINITY;
     }
 
     private matchesIgnored(element: Element): boolean {

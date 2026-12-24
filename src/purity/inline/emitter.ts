@@ -34,6 +34,32 @@ export type Themer = (property: string, value: string) => string | null;
 export const MAX_FRAGMENT_CHARS = 4096;
 
 /**
+ * The most rules the table holds at once (#68, ADR 0012).
+ *
+ * Counted in OBSERVED keys, the size of the rule table, not in distinct logical declarations:
+ * ADR 0004 note 1 shows two serializations of one declaration (`color:#333` and
+ * `color: rgb(51, 51, 51);`) are two keys, and each costs a rule.
+ *
+ * Every tier-1 rule is a `[style…]` selector, so they all share one of Blink's rule buckets and
+ * every element carrying a `style` attribute is tested against every one of them. ADR 0004
+ * measured that shape at 22.4 ns per element x rule, which crosses ARCHITECTURE.md §9's 100 ms
+ * budget at about 2,112 rules against as many elements. 2,048 sits just under that, and above
+ * the 1,936 keys of `dense-inline-styles.html`, the corpus's count case.
+ */
+export const MAX_LIVE_KEYS = 2048;
+
+export interface EmitterLimits {
+    /** Defaults to MAX_LIVE_KEYS. */
+    maxKeys?: number;
+    /**
+     * Called when a new key would not fit, before it is refused, so the caller can release
+     * elements that are gone. Whatever it frees is used at once. It may release other tokens,
+     * but never the one being registered.
+     */
+    onPressure?: () => void;
+}
+
+/**
  * Key-field separator.
  *
  * U+0000 because key fields are arbitrary CSS text — an attribute value can contain any
@@ -118,6 +144,12 @@ export interface EmitterStats {
     unkeyable: number;
     /** Declarations skipped because their fragment exceeded MAX_FRAGMENT_CHARS. */
     oversized: number;
+    /**
+     * New keys refused because the table was full (ADR 0012). Counted per attempt: an element
+     * refused on one pass is tried again on the next, and counted again if it still does not
+     * fit. Non-zero means the page crossed the budget; reset by `clear()`.
+     */
+    overBudget: number;
 }
 
 export class InlineRuleEmitter {
@@ -132,7 +164,7 @@ export class InlineRuleEmitter {
      * churns and `dirty` is set, which re-emits and re-adopts the whole sheet on every
      * repaint. That defeats the entire reason this table is reference-counted.
      */
-    private readonly lastAttr = new WeakMap<object, {attr: string; generation: number}>();
+    private readonly lastAttr = new WeakMap<object, {attr: string; generation: number; complete: boolean}>();
     /**
      * Tier-2 keys per element, addressed by `${attrName}<sep>${shape}`.
      *
@@ -153,6 +185,9 @@ export class InlineRuleEmitter {
     private generation = 0;
     private unkeyableCount = 0;
     private oversizedCount = 0;
+    private overBudgetCount = 0;
+    /** Set while `update()` runs, when a declaration was refused for lack of room. */
+    private refusedForBudget = false;
     private dirty = false;
     /** `:not(...)` from the site's `ignoreInlineStyle` selectors, or '' — see `ignore.ts`. */
     private ignoreQualifier = '';
@@ -165,7 +200,25 @@ export class InlineRuleEmitter {
          * `background:#fff` was never themed because the engine only themes `*-color`.
          */
         private readonly expand: Expander,
+        private readonly limits: EmitterLimits = {},
     ) {}
+
+    /**
+     * Whether one more rule fits (ADR 0012). Asks the caller to make room first; refuses, and
+     * counts the refusal, only if there still is none.
+     */
+    private hasRoom(): boolean {
+        const max = this.limits.maxKeys ?? MAX_LIVE_KEYS;
+        if (this.rules.size < max) {
+            return true;
+        }
+        this.limits.onPressure?.();
+        if (this.rules.size < max) {
+            return true;
+        }
+        this.overBudgetCount++;
+        return false;
+    }
 
     /**
      * Register an element's current inline style, replacing whatever it was registered with
@@ -176,8 +229,10 @@ export class InlineRuleEmitter {
     update(token: object, attr: string | null): string[] {
         // A repeated identical update must be a TRUE no-op, not a release-and-retain that
         // happens to net out. See lastAttr above.
+        // Not when part of it was refused for lack of room: caching that refusal would leave
+        // the element unthemed for good, even after the elements crowding it out were gone.
         const remembered = this.lastAttr.get(token);
-        if (attr !== null && remembered?.attr === attr && remembered.generation === this.generation) {
+        if (attr !== null && remembered?.attr === attr && remembered.generation === this.generation && remembered.complete) {
             return this.perElement.get(token) ?? [];
         }
 
@@ -201,6 +256,7 @@ export class InlineRuleEmitter {
         }
 
         const keys: string[] = [];
+        this.refusedForBudget = false;
         for (const decl of parsed) {
             if (decl.unkeyable !== null) {
                 this.unkeyableCount++;
@@ -212,7 +268,7 @@ export class InlineRuleEmitter {
             }
         }
         this.perElement.set(token, keys);
-        this.lastAttr.set(token, {attr, generation: this.generation});
+        this.lastAttr.set(token, {attr, generation: this.generation, complete: !this.refusedForBudget});
         return keys;
     }
 
@@ -281,7 +337,8 @@ export class InlineRuleEmitter {
             rule.refs++;
         } else {
             const themed = this.themer(themeAs, themeValue ?? attrValue);
-            if (themed == null) {
+            // An empty slot is not cached, so a refused attribute is tried again next pass.
+            if (themed == null || !this.hasRoom()) {
                 previous?.delete(slot);
                 return null;
             }
@@ -323,6 +380,16 @@ export class InlineRuleEmitter {
             this.rules.delete(key);
             this.dirty = true;
         }
+    }
+
+    /** Whether this element currently holds any key, in either tier. */
+    holds(token: object): boolean {
+        const declarations = this.perElement.get(token);
+        if (declarations && declarations.length > 0 && this.lastAttr.get(token)?.generation === this.generation) {
+            return true;
+        }
+        const attrs = this.attrKeys.get(token);
+        return Boolean(attrs && attrs.generation === this.generation && attrs.slots.size > 0);
     }
 
     /** Drop this element's claim on its keys, deleting any rule that nobody else references. */
@@ -402,6 +469,10 @@ export class InlineRuleEmitter {
         if (bodies.length === 0) {
             return null;
         }
+        if (!this.hasRoom()) {
+            this.refusedForBudget = true;
+            return null;
+        }
 
         this.rules.set(key, {
             selector: declarationSelector(decl),
@@ -464,6 +535,7 @@ export class InlineRuleEmitter {
             keys: this.rules.size,
             unkeyable: this.unkeyableCount,
             oversized: this.oversizedCount,
+            overBudget: this.overBudgetCount,
         };
     }
 
@@ -472,6 +544,7 @@ export class InlineRuleEmitter {
         this.rules.clear();
         this.unkeyableCount = 0;
         this.oversizedCount = 0;
+        this.overBudgetCount = 0;
         this.dirty = true;
     }
 }

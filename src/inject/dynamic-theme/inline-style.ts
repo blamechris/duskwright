@@ -22,6 +22,11 @@
 // Also gone, because both existed only to survive our own writes: the loop detector (a page
 // that rewrote its style attribute in response to ours), and the ProseMirror early return (an
 // editor that rebuilt its HTML after we wrote). Neither can be provoked by a reader.
+//
+// Added (ADR 0012, #68 and #88): elements and shadow roots the page removes are released, so
+// their rules, their sheet and their observers do not outlive them. Upstream's per-root
+// `discoveredNodes` WeakSet is gone with it: discovery now asks the engine and the observer
+// map, which forget a node when it is released, so a node the page puts back is found again.
 
 import type {Theme} from '../../definitions';
 import {push} from '../../utils/array';
@@ -29,6 +34,7 @@ import {isShadowDomSupported} from '../../utils/platform';
 import {throttle} from '../../utils/throttle';
 import {getDuration} from '../../utils/time';
 import {iterateShadowHosts, createOptimizedTreeObserver} from '../utils/dom';
+import {logWarn} from '../utils/log';
 import {InlineStyleEngine} from '../../purity/inline/engine';
 import type {TextSink} from '../../purity/owned-sheet';
 import type {InlineEngineStats} from '../../purity/inline/engine';
@@ -101,6 +107,8 @@ function inlineEngine(): InlineStyleEngine {
             themer: themeDeclaration,
             expand: createProbeExpander(),
             isValidSelector: createBrowserValidator(),
+            // The key table is full: drop whatever the page has removed before refusing a key.
+            onPressure: sweepDetached,
         });
     }
     return engine;
@@ -119,17 +127,39 @@ export function attachInlineStyleSheet(style: TextSink): void {
     inlineEngine().attachSheet(style);
 }
 
+/** Stop keeping a discarded shadow root's sheet in sync (#88). */
+export function detachInlineStyleSheet(style: TextSink): void {
+    inlineEngine().detachSheet(style);
+}
+
+/** Whether the first crossing of the key budget has been reported (ADR 0012 D6). */
+let budgetReported = false;
+
 /**
  * Drop every inline rule so the next registration pass re-themes each element (#86). Called on a
  * structural theme change, such as a mode toggle; the attached sheets are kept.
  */
 export function resetInlineStyleRules(): void {
     inlineEngine().resetRules();
+    // The refusal count starts again from zero, so a crossing after the reset is reported too.
+    budgetReported = false;
 }
 
-/** Write pending rules into every attached sheet. Cheap when nothing changed. */
+/**
+ * Write pending rules into every attached sheet. Cheap when nothing changed.
+ *
+ * Also the one place that notices the key budget being crossed (ADR 0012 D6), so the crossing
+ * is reported when it happens, not only at the next full render pass.
+ */
 export function commitInlineStyles(): void {
     inlineEngine().commit();
+    if (!budgetReported) {
+        const stats = inlineEngine().stats();
+        if (stats.overBudget > 0) {
+            budgetReported = true;
+            logWarn('Inline key budget crossed; new inline declarations are not themed (ADR 0012)', stats);
+        }
+    }
 }
 
 /** Theming this build cannot express, counted so the gap stays visible. */
@@ -137,21 +167,67 @@ export function inlineStyleStats(): InlineEngineStats {
     return inlineEngine().stats();
 }
 
-const commitInlineStylesThrottled = throttle(() => inlineEngine().commit());
+const commitInlineStylesThrottled = throttle(commitInlineStyles);
 
-function getInlineStyleElements(root: Node) {
+/**
+ * Everything the engine can hold for a removed node (ADR 0012): the inline-styled elements, and
+ * `<svg>` roots, whose deferred inversion count needs no inline attribute at all.
+ */
+const RELEASABLE_SELECTOR = `${INLINE_STYLE_SELECTOR}, svg`;
+
+function getInlineStyleElements(root: Node, selector = INLINE_STYLE_SELECTOR) {
     const results: HTMLElement[] = [];
-    if (root instanceof Element && root.matches(INLINE_STYLE_SELECTOR)) {
+    if (root instanceof Element && root.matches(selector)) {
         results.push(root as HTMLElement);
     }
     if (root instanceof Element || (isShadowDomSupported && root instanceof ShadowRoot) || root instanceof Document) {
-        push(results, root.querySelectorAll(INLINE_STYLE_SELECTOR));
+        push(results, root.querySelectorAll(selector));
     }
     return results;
 }
 
 const treeObservers = new Map<Node, {disconnect(): void}>();
 const attrObservers = new Map<Node, MutationObserver>();
+
+/** Told when a shadow root we watched has been discarded, so its sheet can be let go too. */
+let onShadowRootRemoved: ((root: ShadowRoot) => void) | null = null;
+
+function unwatchRoot(root: Node): void {
+    treeObservers.get(root)?.disconnect();
+    attrObservers.get(root)?.disconnect();
+    treeObservers.delete(root);
+    attrObservers.delete(root);
+}
+
+/** Release one discarded shadow root: its elements, its observers, and (through index.ts) its sheet. */
+function forgetShadowRoot(root: ShadowRoot): void {
+    getInlineStyleElements(root, RELEASABLE_SELECTOR).forEach((el) => inlineEngine().release(el));
+    unwatchRoot(root);
+    onShadowRootRemoved?.(root);
+}
+
+/**
+ * Release a node the page removed, with every inline-styled element under it and every shadow
+ * root under it, nested ones included. The mirror image of `discoverNodes` below.
+ */
+function forgetNodes(node: Node): void {
+    getInlineStyleElements(node, RELEASABLE_SELECTOR).forEach((el) => inlineEngine().release(el));
+    iterateShadowHosts(node, (host) => forgetShadowRoot(host.shadowRoot!));
+}
+
+/**
+ * The backstop for removals the tree observer does not report one by one: a mutation batch too
+ * big to diff, or anything else that slipped past. Releases every registered element that is
+ * no longer in the document, and every watched shadow root whose host is not.
+ */
+function sweepDetached(): void {
+    treeObservers.forEach((_, root) => {
+        if (isShadowDomSupported && root instanceof ShadowRoot && !root.host.isConnected) {
+            forgetShadowRoot(root);
+        }
+    });
+    inlineEngine().sweep((token) => (token as Node).isConnected);
+}
 
 let asyncCancelled = true;
 
@@ -162,7 +238,9 @@ function isAsyncCancelled() {
 export function watchForInlineStyles(
     elementStyleDidChange: (element: HTMLElement) => void,
     shadowRootDiscovered: (root: ShadowRoot) => void,
+    shadowRootRemoved: (root: ShadowRoot) => void,
 ): void {
+    onShadowRootRemoved = shadowRootRemoved;
     deepWatchForInlineStyles(document, elementStyleDidChange, shadowRootDiscovered);
     iterateShadowHosts(document.documentElement, (host) => {
         deepWatchForInlineStyles(host.shadowRoot!, elementStyleDidChange, shadowRootDiscovered);
@@ -179,32 +257,38 @@ function deepWatchForInlineStyles(
         attrObservers.get(root)!.disconnect();
     }
 
-    const discoveredNodes = new WeakSet<Node>();
-
+    // ADR 0012: "already discovered" is asked of the engine and of `treeObservers`, not kept in
+    // a WeakSet here. Both forget a node when the page removes it, so a node that comes back is
+    // discovered again; a WeakSet would have remembered it and left it unthemed for good.
     function discoverNodes(node: Node) {
         getInlineStyleElements(node).forEach((el: HTMLElement) => {
-            if (discoveredNodes.has(el)) {
+            if (inlineEngine().has(el)) {
                 return;
             }
-            discoveredNodes.add(el);
             elementStyleDidChange(el);
         });
         iterateShadowHosts(node, (n) => {
-            if (discoveredNodes.has(n)) {
+            if (treeObservers.has(n.shadowRoot!)) {
                 return;
             }
-            discoveredNodes.add(n);
             shadowRootDiscovered(n.shadowRoot!);
             deepWatchForInlineStyles(n.shadowRoot!, elementStyleDidChange, shadowRootDiscovered);
         });
     }
 
     const treeObserver = createOptimizedTreeObserver(root, {
-        onMinorMutations: (_root, {additions}) => {
+        onMinorMutations: (_root, {additions, deletions}) => {
+            if (deletions.size > 0) {
+                deletions.forEach((removed) => forgetNodes(removed));
+                commitInlineStylesThrottled();
+            }
             additions.forEach((added) => discoverNodes(added));
             variablesStore.matchVariablesAndDependents();
         },
         onHugeMutations: () => {
+            // Too big to diff, so removals are not listed: sweep for them instead.
+            sweepDetached();
+            commitInlineStylesThrottled();
             discoverNodes(root);
             variablesStore.matchVariablesAndDependents();
         },
@@ -276,6 +360,8 @@ export function stopWatchingForInlineStyles(): void {
     attrObservers.forEach((o) => o.disconnect());
     treeObservers.clear();
     attrObservers.clear();
+    onShadowRootRemoved = null;
+    budgetReported = false;
     commitInlineStylesThrottled.cancel();
     inlineEngine().clear();
 }
@@ -296,6 +382,13 @@ export function overrideInlineStyle(
     currentTheme = theme;
     ignoreImageSelectors = ignoreImageAnalysisSelectors;
     inlineEngine().setIgnoreSelectors(ignoreInlineSelectors);
+    if (!element.isConnected) {
+        // A removed element must not be registered: nothing would release it again (ADR 0012).
+        // Attribute changes are handled on a throttle, so one can arrive after the removal.
+        inlineEngine().release(element);
+        commitInlineStylesThrottled();
+        return;
+    }
     inlineEngine().register(element);
 
     // Upstream fed inline custom properties to the variable store from inside its write path.
