@@ -7,6 +7,31 @@ import type {GeneratedSelector} from '../../../src/picker/selector';
 
 const host = () => document.createElement('div');
 
+/**
+ * jsdom marks every scripted event untrusted when it is dispatched, and `isTrusted` cannot be
+ * redefined. So `trusted()` registers the event, and a window capture listener (the first to run
+ * for any event) flips the implementation flag after dispatch has reset it. Events not passed
+ * through `trusted()` stay untrusted.
+ */
+const registered = new WeakSet<Event>();
+window.addEventListener('pointermove', markTrusted, true);
+window.addEventListener('click', markTrusted, true);
+window.addEventListener('keydown', markTrusted, true);
+window.addEventListener('keyup', markTrusted, true);
+window.addEventListener('keypress', markTrusted, true);
+
+function markTrusted(e: Event): void {
+    if (registered.has(e)) {
+        const impl = Object.getOwnPropertySymbols(e).find((s) => s.description === 'impl');
+        (e as any)[impl!].isTrusted = true;
+    }
+}
+
+function trusted<T extends Event>(e: T): T {
+    registered.add(e);
+    return e;
+}
+
 describe('traverse', () => {
     let h: Element;
     beforeEach(() => {
@@ -83,7 +108,7 @@ describe('startPicker keyboard traversal', () => {
 
     const labelText = () => (shadow.lastElementChild as HTMLElement).textContent ?? '';
     const key = (type: string, k: string, init: KeyboardEventInit = {}) => {
-        const e = new KeyboardEvent(type, {key: k, bubbles: true, cancelable: true, ...init});
+        const e = trusted(new KeyboardEvent(type, {key: k, bubbles: true, cancelable: true, ...init}));
         document.body.dispatchEvent(e);
         return e;
     };
@@ -102,7 +127,7 @@ describe('startPicker keyboard traversal', () => {
         committed = [];
         exits = 0;
         session = startPicker({onCommit: (g) => committed.push(g), onExit: () => exits++});
-        document.body.dispatchEvent(new MouseEvent('pointermove', {bubbles: true, clientX: 1, clientY: 1}));
+        document.body.dispatchEvent(trusted(new MouseEvent('pointermove', {bubbles: true, clientX: 1, clientY: 1})));
     });
 
     afterEach(() => {
@@ -147,7 +172,7 @@ describe('startPicker keyboard traversal', () => {
 
     it('swallows arrow keys even when nothing is hovered', () => {
         (document as any).elementFromPoint = () => null;
-        document.body.dispatchEvent(new MouseEvent('pointermove', {bubbles: true}));
+        document.body.dispatchEvent(trusted(new MouseEvent('pointermove', {bubbles: true})));
         const seen: Event[] = [];
         listen(document, 'keydown', (e) => seen.push(e));
         const e = key('keydown', 'ArrowDown');
@@ -199,7 +224,7 @@ describe('startPicker keyboard traversal', () => {
     it('a click without pointer movement commits the keyboard-widened selection', () => {
         key('keydown', 'ArrowUp');
         (document as any).elementFromPoint = () => document.getElementById('two');
-        document.body.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: 1, clientY: 1}));
+        document.body.dispatchEvent(trusted(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: 1, clientY: 1})));
         expect(committed).toHaveLength(1);
         expect(document.querySelector(committed[0].selector)).toBe(document.body);
         session = null;
@@ -207,7 +232,7 @@ describe('startPicker keyboard traversal', () => {
 
     it('a click outside the hovered element uses the click target', () => {
         (document as any).elementFromPoint = () => document.getElementById('three');
-        document.body.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: 1, clientY: 1}));
+        document.body.dispatchEvent(trusted(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: 1, clientY: 1})));
         expect(committed[0].selector).toBe('#three');
         session = null;
     });
@@ -220,5 +245,56 @@ describe('startPicker keyboard traversal', () => {
         const e = key('keydown', 'ArrowRight');
         expect(e.defaultPrevented).toBe(false);
         expect(seen).toHaveLength(1);
+    });
+
+    describe('events dispatched by page script', () => {
+        const untrustedKey = (type: string, k: string) => {
+            const e = new KeyboardEvent(type, {key: k, bubbles: true, cancelable: true});
+            document.body.dispatchEvent(e);
+            return e;
+        };
+
+        it('are untrusted, unlike the helper-marked events used elsewhere in this file', () => {
+            const seen: boolean[] = [];
+            listen(window, 'keydown', (e) => seen.push(e.isTrusted));
+            untrustedKey('keydown', 'a');
+            key('keydown', 'a');
+            expect(seen).toEqual([false, true]);
+        });
+
+        it('a synthetic click does not commit and reaches the page', () => {
+            const seen: Event[] = [];
+            listen(document, 'click', (e) => seen.push(e));
+            const click = new MouseEvent('click', {bubbles: true, cancelable: true, clientX: 1, clientY: 1});
+            document.body.dispatchEvent(click);
+            expect(committed).toHaveLength(0);
+            expect(click.defaultPrevented).toBe(false);
+            expect(seen).toHaveLength(1);
+            expect(document.getElementById(HOST_ID)).not.toBeNull();
+        });
+
+        it('a synthetic Enter does not commit', () => {
+            const e = untrustedKey('keydown', 'Enter');
+            expect(committed).toHaveLength(0);
+            expect(e.defaultPrevented).toBe(false);
+            expect(document.getElementById(HOST_ID)).not.toBeNull();
+        });
+
+        it('a synthetic Escape does not stop the picker', () => {
+            untrustedKey('keydown', 'Escape');
+            expect(exits).toBe(0);
+            expect(document.getElementById(HOST_ID)).not.toBeNull();
+        });
+
+        it('synthetic arrows and pointer moves do not move the selection', () => {
+            expect(untrustedKey('keydown', 'ArrowRight').defaultPrevented).toBe(false);
+            (document as any).elementFromPoint = () => document.getElementById('three');
+            document.body.dispatchEvent(new MouseEvent('pointermove', {bubbles: true, clientX: 2, clientY: 2}));
+            expect(labelText()).toContain('#one');
+        });
+
+        it('a synthetic key release is not swallowed', () => {
+            expect(untrustedKey('keyup', 'ArrowRight').defaultPrevented).toBe(false);
+        });
     });
 });

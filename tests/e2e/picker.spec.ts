@@ -93,6 +93,25 @@ test('Esc cancels: no rule stored, overlay removed', async () => {
     expect(await filterOf(TARGET)).toBe('none');
 });
 
+test('events the page dispatches itself do not pick: nothing is stored, the overlay stays', async () => {
+    await togglePicker();
+    await expect(page.locator(HOST)).toHaveCount(1);
+    const point = await hoverTarget();
+    await page.evaluate(({x, y}) => {
+        const target = document.elementFromPoint(x, y)!;
+        target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: x, clientY: y}));
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+    }, point);
+
+    await expect(page.locator(HOST)).toHaveCount(1);
+    expect(await storedRules()).toHaveLength(0);
+    // The picker is still live: a real click afterwards picks.
+    await page.mouse.click(point.x, point.y);
+    await expect(page.locator(HOST)).toHaveCount(0);
+    await expect.poll(async () => (await storedRules()).length).toBe(1);
+});
+
 test('a stored selector that smuggles declarations is not applied; a plain one still is', async () => {
     const prefix = `${servers.pagesOrigin}/${FIXTURE}`;
     await worker.evaluate(async ({prefix, smuggled, plain}) => {
