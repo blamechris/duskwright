@@ -1,14 +1,16 @@
 // Scope precedence between rules that target the same element (ARCHITECTURE.md section 5).
 //
-// 1. `exclude` beats every positive treatment, whatever either rule's scope. The design says it
-//    wins "at equal or greater specificity"; a positive rule at lower specificity already loses
-//    on scope, so in practice an exclude always wins.
+// 1. `exclude` beats every positive treatment, including one with a MORE specific scope: the
+//    design says exclude wins against a positive rule "at equal or greater specificity" (#27),
+//    and a less specific positive rule loses on scope anyway, so an exclude always wins.
 // 2. Otherwise the more specific scope wins: exact > prefix > origin > pattern.
 // 3. Within equal specificity, the later-created rule wins.
 // 4. Equal `createdAt` (two rules saved in the same millisecond, or an import) is broken by id,
 //    so the order is total and does not depend on the order rules were read from storage.
 //
-// Pure: no storage, no globals, no clock. Callers pass the rules that apply to one element.
+// Pure: no storage, no globals, no clock. Callers pass the rules that apply to one element, and
+// those rules must have passed `validateRule` (schema.ts): an unknown scope kind or a non-finite
+// `createdAt` would make the comparison NaN. Rule ids are unique in storage (one key per id).
 
 import type {Rule, ScopeKind} from './schema';
 

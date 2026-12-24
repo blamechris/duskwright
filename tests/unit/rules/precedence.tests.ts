@@ -136,13 +136,14 @@ describe('total order (property tests over seeded random rule sets)', () => {
     const SEEDS = Array.from({length: 200}, (_, i) => i + 1);
     const sign = (n: number) => Math.sign(n);
 
-    test('antisymmetric: compare(a, b) = -compare(b, a), and zero only for the same id', () => {
+    test('antisymmetric: compare(a, b) = -compare(b, a), and zero only for the same rule', () => {
         for (const seed of SEEDS) {
             const rules = randomRules(random(seed), 8);
             for (const a of rules) {
                 for (const b of rules) {
                     expect(sign(compareRulePrecedence(a, b)) + sign(compareRulePrecedence(b, a))).toBe(0);
-                    expect(compareRulePrecedence(a, b) === 0).toBe(a.id === b.id);
+                    // Ids are unique here, as they are in storage.
+                    expect(compareRulePrecedence(a, b) === 0).toBe(a === b);
                 }
             }
         }
