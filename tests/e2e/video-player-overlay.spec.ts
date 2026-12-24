@@ -26,6 +26,9 @@ test.beforeEach(async () => {
     await page.goto(`${servers.pagesOrigin}/video-player-overlay.html`, {waitUntil: 'load'});
     // Wait until theming has landed: the page's own white body turns dark.
     await expect.poll(() => bg('body'), {timeout: 40000}).not.toBe('rgb(255, 255, 255)');
+    // Both sheets, including the later one, must be processed before the clear-layer checks mean anything.
+    await expect.poll(() => bg('.controls')).not.toBe('rgb(244, 244, 244)');
+    await expect.poll(() => bg('.late')).not.toBe('rgb(238, 238, 238)');
 });
 
 test.afterEach(async () => {
